@@ -100,6 +100,14 @@ class GPTQ:
         if isinstance(self.layer, transformers.Conv1D):
             W = W.t()
         W = W.float()
+        if str(self.config.quantization.init_method).lower().startswith("nowag_d1"):
+            return self._fasterquant_nowag(
+                W,
+                logging,
+                blocksize=blocksize,
+                percdamp=percdamp,
+                groupsize=groupsize,
+            )
         if calculate_cholesky:
             self.cholesky(percdamp)
         W[:, self.dead] = 0
@@ -231,7 +239,13 @@ class GPTQ:
             if logging is not None:
                 logging.info(f'Layer {self.name}: GPTQ Loss = {self.last_gptq_loss}')
 
-        if "q_proj" in self.name or "k_proj" in self.name or "in_proj_qkv" in self.name or gsq_bits in ("ternary", "1.58", 1.58):
+        run_inline_gsq = bool(self.config.quantization.gsq_enabled) and (
+            "q_proj" in self.name
+            or "k_proj" in self.name
+            or "in_proj_qkv" in self.name
+            or gsq_bits in ("ternary", "1.58", 1.58)
+        )
+        if run_inline_gsq:
             if gsq_bits == 1:
                 quantizer = GumbelQuantizer1Bit(Q, group_scales, groupsize, self.config.quantization.std, self.config.quantization.strength, self.device, self.dtype)
             elif gsq_bits == 2:
@@ -285,6 +299,133 @@ class GPTQ:
             return W_q, scales
 
         return Q, group_scales
+
+    def _fasterquant_nowag(self, W, logging, blocksize, percdamp, groupsize):
+        """NoWag-normalized d=1 initialization and optional independent q/k GSQ."""
+        if self.H is None:
+            raw_hessian = torch.eye(self.columns, device=self.dev, dtype=torch.float32)
+        else:
+            raw_hessian = self.H.float().clone()
+
+        qcfg = self.config.quantization
+        state = initialize_nowag_d1(
+            W,
+            raw_hessian,
+            groupsize=groupsize,
+            hessian_weight_mode=qcfg.nowag_hessian_weight_mode,
+            scale_init=qcfg.nowag_scale_init,
+            codebook_aware_gptq_enabled=bool(qcfg.nowag_codebook_aware_gptq),
+            seed=int(qcfg.nowag_seed),
+            max_iters=int(qcfg.nowag_lloyd_iters),
+            blocksize=blocksize,
+            percdamp=percdamp,
+            eps=float(qcfg.nowag_eps),
+        )
+        diagnostics = state.get("diagnostics", {})
+        initial_state = state
+        initial_objective = float(diagnostics.get("full_hessian_objective", 0.0))
+        self.last_gptq_loss = initial_objective
+        if logging is not None:
+            logging.info(
+                "Layer %s: NoWag-d1 init full-Hessian objective = %.6e, rel-L2 = %.6e, codebook = %s",
+                self.name,
+                self.last_gptq_loss,
+                float(diagnostics.get("weight_relative_l2", float("nan"))),
+                [round(float(x), 7) for x in state["codebook"]],
+            )
+
+        run_inline_gsq = bool(qcfg.gsq_enabled) and (
+            "q_proj" in self.name or "k_proj" in self.name or "in_proj_qkv" in self.name
+        )
+        if not run_inline_gsq:
+            return state, None
+
+        logits_dtype = torch.float32 if qcfg.logits_dtype == "float32" else self.dtype
+        quantizer = NoWagD1GumbelQuantizer(
+            state, self.config, self.device, self.dtype, logits_dtype
+        )
+        parameter_groups = [
+            {
+                "params": [quantizer.quant_logits],
+                "lr": self.config.training.lr1,
+                "weight_decay": self.config.training.weight_decay,
+            }
+        ]
+        if isinstance(quantizer.log_scale, nn.Parameter):
+            parameter_groups.append(
+                {
+                    "params": [quantizer.log_scale],
+                    "lr": self.config.training.lr2,
+                    "weight_decay": 0.0,
+                }
+            )
+        if quantizer.codebook_trainable:
+            parameter_groups.append(
+                {
+                    "params": [quantizer.codebook_base, quantizer.codebook_gap_raw],
+                    "lr": self.config.training.nowag_codebook_lr,
+                    "weight_decay": 0.0,
+                }
+            )
+        if quantizer.norm_trainable:
+            parameter_groups.append(
+                {
+                    "params": [quantizer.row_log_ratio, quantizer.col_log_ratio],
+                    "lr": self.config.training.nowag_norm_lr,
+                    "weight_decay": 0.0,
+                }
+            )
+        optimizer = Lion(parameter_groups, betas=tuple(self.config.training.lion_betas))
+
+        hessian = raw_hessian.clone()
+        dead = torch.diag(hessian) == 0
+        hessian[dead, dead] = 1.0
+        diag = torch.arange(self.columns, device=hessian.device)
+        hessian[diag, diag] += percdamp * torch.diag(hessian).mean()
+        hessian_chol = torch.linalg.cholesky(hessian)
+
+        steps = max(1, int(qcfg.nowag_inline_steps))
+        initial_temperature, final_temperature = qcfg.temperature
+        initial_kappa, final_kappa = qcfg.scale
+        virtual_epochs = max(1, int(self.config.training.num_epochs))
+        warmup_fraction = min(
+            1.0, int(qcfg.nowag_scale_warmup_epochs) / virtual_epochs
+        )
+        warmup_steps = int(round(steps * warmup_fraction))
+
+        for step in range(steps):
+            t = step / max(steps - 1, 1)
+            temperature = initial_temperature + (final_temperature - initial_temperature) * t
+            kappa = initial_kappa + (final_kappa - initial_kappa) * t
+            quantizer.set_epoch(0 if step < warmup_steps else qcfg.nowag_scale_warmup_epochs)
+            quantized = quantizer.forward(temperature, kappa).float()
+            loss = ((W - quantized) @ hessian_chol).square().sum()
+            loss.backward()
+            optimizer.step()
+            quantizer.project_parameters()
+            optimizer.zero_grad(set_to_none=True)
+
+        trained_state = quantizer.get_hard_weights()
+        final_objective = hessian_objective(W, trained_state["weight"], raw_hessian)
+        accepted = final_objective <= initial_objective * (1.0 + 1e-7)
+        state = trained_state if accepted else initial_state
+        self.last_gptq_loss = min(final_objective, initial_objective)
+        state["diagnostics"] = {
+            **quantizer.audit(),
+            "full_hessian_objective": self.last_gptq_loss,
+            "trained_full_hessian_objective": final_objective,
+            "hard_state_accepted": float(accepted),
+        }
+        if logging is not None:
+            logging.info(
+                "Layer %s: NoWag-d1 independent GSQ objective = %.6e, accepted=%s, audit = %s",
+                self.name,
+                self.last_gptq_loss,
+                accepted,
+                state["diagnostics"],
+            )
+        del optimizer, quantizer, hessian_chol
+        return state, None
 
     def free(self):
         if DEBUG:

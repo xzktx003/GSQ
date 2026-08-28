@@ -1,0 +1,486 @@
+from pathlib import Path
+
+import pytest
+import torch
+
+from experiments.nowag_d6.calibrate_task_local_assignments import (
+    BinaryLocalAssignmentParametrization,
+    build_confidence_projection_counts,
+    build_codebook_neighbor_table,
+    choose_loss_dominant_snapshot,
+    choose_projection_source_snapshot,
+    choose_text_loss_dominant_snapshot,
+    fold_hard_assignments,
+    prefer_sparse_projection,
+    prefer_task_loss_projection,
+    project_snapshot_by_confidence,
+    select_gradient_directed_alternative,
+)
+
+
+def _state() -> dict[str, torch.Tensor]:
+    return {
+        "assignments": torch.tensor([0, 2], dtype=torch.int32),
+        "codebook": torch.tensor(
+            [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+            dtype=torch.float16,
+        ),
+        "row_norm": torch.tensor([2.0], dtype=torch.float16),
+        "col_norm": torch.tensor([3.0, 5.0, 7.0, 11.0], dtype=torch.float16),
+        "shape": torch.tensor([1, 4], dtype=torch.int32),
+        "vector_dim": torch.tensor(2, dtype=torch.int32),
+        "assignment_bits": torch.tensor(2, dtype=torch.int32),
+        "group_scale": torch.tensor([[0.5, 0.25]], dtype=torch.float16),
+        "group_size": torch.tensor(2, dtype=torch.int32),
+    }
+
+
+def test_codebook_neighbor_table_keeps_each_anchor_first() -> None:
+    codebook = torch.tensor(
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 2.0], [4.0, 4.0]],
+        dtype=torch.float32,
+    )
+    table = build_codebook_neighbor_table(codebook, candidates=3)
+    assert table.shape == (4, 3)
+    assert torch.equal(table[:, 0], torch.arange(4))
+    assert len(set(table[0].tolist())) == 3
+    assert table[0, 1].item() == 1
+
+
+def test_gradient_directed_proposal_chooses_best_local_alternative() -> None:
+    codebook = torch.tensor(
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+        dtype=torch.float32,
+    )
+    neighbor_table = torch.tensor(
+        [[0, 1, 2, 3], [1, 0, 2, 3], [2, 0, 1, 3], [3, 0, 1, 2]],
+        dtype=torch.long,
+    )
+    assignments = torch.tensor([0, 2], dtype=torch.long)
+    gradient_vectors = torch.tensor([[-2.0, 0.1], [0.0, 3.0]])
+    vector_scales = torch.ones_like(gradient_vectors)
+    alternatives, stats = select_gradient_directed_alternative(
+        assignments=assignments,
+        codebook=codebook,
+        neighbor_table=neighbor_table,
+        gradient_vectors=gradient_vectors,
+        vector_scales=vector_scales,
+        chunk_size=1,
+    )
+    assert alternatives.tolist() == [1, 0]
+    assert stats["negative_first_order_rate"] == pytest.approx(1.0)
+
+
+def test_binary_local_assignment_hard_anchor_and_switch_are_exact() -> None:
+    state = _state()
+    alternatives = torch.tensor([1, 3], dtype=torch.int32)
+    parametrization = BinaryLocalAssignmentParametrization(
+        state=state,
+        alternative_assignments=alternatives,
+        initial_logit_margin=0.25,
+        expectation_chunk=1,
+    )
+    base = torch.zeros(1, 4, dtype=torch.float32)
+    parametrization.set_hard_mode(True)
+    anchor_weight = parametrization(base)
+    expected_anchor = torch.tensor([[0.0, 0.0, 0.0, 5.5]])
+    assert torch.equal(anchor_weight, expected_anchor)
+    assert torch.equal(parametrization.hard_assignments().cpu(), state["assignments"])
+
+    with torch.no_grad():
+        parametrization.switch_logits[0] = 1.0
+    switched = parametrization(base)
+    expected_switched = torch.tensor([[3.0, 0.0, 0.0, 5.5]])
+    assert torch.equal(switched, expected_switched)
+    assert parametrization.hard_assignments().cpu().tolist() == [1, 2]
+
+
+def test_binary_local_assignment_soft_path_backpropagates_to_logits() -> None:
+    parametrization = BinaryLocalAssignmentParametrization(
+        state=_state(),
+        alternative_assignments=torch.tensor([1, 3]),
+        initial_logit_margin=0.25,
+        expectation_chunk=1,
+    )
+    parametrization.set_soft_schedule(temperature=0.7, kappa=2.0)
+    loss = parametrization(torch.zeros(1, 4)).square().sum()
+    loss.backward()
+    assert parametrization.switch_logits.grad is not None
+    assert torch.isfinite(parametrization.switch_logits.grad).all()
+    assert torch.count_nonzero(parametrization.switch_logits.grad) > 0
+
+
+def test_joint_parametrization_trains_scale_and_switch_then_folds_exactly() -> None:
+    parametrization = BinaryLocalAssignmentParametrization(
+        state=_state(),
+        alternative_assignments=torch.tensor([1, 3]),
+        initial_logit_margin=0.25,
+        expectation_chunk=1,
+        train_group_scale=True,
+    )
+    assert parametrization.log_group_scale_delta is not None
+    parametrization.set_soft_schedule(temperature=0.7, kappa=2.0)
+    loss = parametrization(torch.zeros(1, 4)).square().sum()
+    loss.backward()
+    assert torch.count_nonzero(parametrization.switch_logits.grad) > 0
+    assert torch.count_nonzero(parametrization.log_group_scale_delta.grad) > 0
+
+    with torch.no_grad():
+        parametrization.switch_logits[0] = 1.0
+        parametrization.log_group_scale_delta.copy_(torch.tensor([[0.1, -0.1]]))
+    state = _state()
+    parametrization.fold_deployment_state(state)
+    assert state["assignments"].tolist() == [1, 2]
+    assert state["group_scale"].dtype == torch.float16
+    assert torch.count_nonzero(parametrization.log_group_scale_delta) == 0
+    parametrization.set_hard_mode(True)
+    expected = torch.tensor(
+        [[
+            float(state["group_scale"][0, 0]) * 6.0,
+            0.0,
+            0.0,
+            float(state["group_scale"][0, 1]) * 22.0,
+        ]]
+    )
+    assert torch.equal(parametrization(torch.zeros(1, 4)), expected)
+
+
+def test_fold_hard_assignments_changes_only_ids_and_preserves_rate_metadata() -> None:
+    state = _state()
+    before = {
+        key: value.clone() if isinstance(value, torch.Tensor) else value
+        for key, value in state.items()
+    }
+    fold_hard_assignments(state, torch.tensor([1, 2], dtype=torch.long))
+    assert state["assignments"].dtype == torch.int32
+    assert state["assignments"].tolist() == [1, 2]
+    for key in set(before) - {"assignments"}:
+        assert torch.equal(state[key], before[key])
+
+
+def test_joint_projection_prefers_lower_task_loss_before_sparsity() -> None:
+    assert prefer_task_loss_projection(
+        incumbent_switches=0,
+        incumbent_loss=0.70,
+        candidate_switches=10,
+        candidate_loss=0.68,
+    )
+    assert not prefer_task_loss_projection(
+        incumbent_switches=0,
+        incumbent_loss=0.70,
+        candidate_switches=10,
+        candidate_loss=0.71,
+    )
+    assert prefer_task_loss_projection(
+        incumbent_switches=10,
+        incumbent_loss=0.68,
+        candidate_switches=5,
+        candidate_loss=0.68,
+    )
+
+
+def _validation_metrics(
+    *,
+    balanced_loss: float = 1.0,
+    macro_accuracy: float = 0.70,
+    task_losses: tuple[float, float] = (1.0, 2.0),
+    text_loss: float = 2.0,
+) -> dict[str, object]:
+    return {
+        "balanced_loss": balanced_loss,
+        "macro_accuracy": macro_accuracy,
+        "per_task": {
+            "task_a": {"loss": task_losses[0]},
+            "task_b": {"loss": task_losses[1]},
+        },
+        "text_guard_cross_entropy": text_loss,
+    }
+
+
+def test_loss_dominant_selector_accepts_loss_gain_with_bounded_guards() -> None:
+    reference = _validation_metrics()
+    candidate = _validation_metrics(
+        balanced_loss=0.98,
+        macro_accuracy=0.691,
+        task_losses=(0.99, 2.009),
+        text_loss=2.009,
+    )
+    assert choose_loss_dominant_snapshot(
+        reference,
+        candidate,
+        min_relative_loss_improvement=0.005,
+        max_macro_regression=0.01,
+        max_per_task_loss_regression=0.005,
+        max_text_loss_regression=0.005,
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        _validation_metrics(balanced_loss=0.997),
+        _validation_metrics(balanced_loss=0.98, macro_accuracy=0.689),
+        _validation_metrics(balanced_loss=0.98, task_losses=(1.006, 1.9)),
+        _validation_metrics(balanced_loss=0.98, text_loss=2.011),
+    ],
+    ids=[
+        "insufficient-loss-gain",
+        "macro-regression",
+        "per-task-loss-regression",
+        "text-loss-regression",
+    ],
+)
+def test_loss_dominant_selector_rejects_failed_guard(
+    candidate: dict[str, object],
+) -> None:
+    assert not choose_loss_dominant_snapshot(
+        _validation_metrics(),
+        candidate,
+        min_relative_loss_improvement=0.005,
+        max_macro_regression=0.01,
+        max_per_task_loss_regression=0.005,
+        max_text_loss_regression=0.005,
+    )
+
+
+def test_confidence_projection_counts_form_fixed_logarithmic_path() -> None:
+    assert build_confidence_projection_counts(320, stages=4) == [40, 80, 160, 320]
+    assert build_confidence_projection_counts(3, stages=4) == [1, 2, 3]
+    assert build_confidence_projection_counts(0, stages=4) == []
+
+
+def test_confidence_projection_is_global_exact_and_nested() -> None:
+    snapshot = {
+        (0, "a"): torch.tensor([0.2, -0.4, 0.9]),
+        (1, "b"): torch.tensor([0.7, 0.1, -0.3]),
+    }
+    projected_two = project_snapshot_by_confidence(snapshot, max_switches=2)
+    projected_three = project_snapshot_by_confidence(snapshot, max_switches=3)
+    assert sum(int((value > 0).sum()) for value in projected_two.values()) == 2
+    assert sum(int((value > 0).sum()) for value in projected_three.values()) == 3
+    assert projected_two[(0, "a")].tolist() == pytest.approx([-0.2, -0.4, 0.9])
+    assert projected_two[(1, "b")].tolist() == pytest.approx([0.7, -0.1, -0.3])
+    for key in snapshot:
+        assert torch.logical_or(projected_two[key] <= 0, projected_three[key] > 0).all()
+
+
+def test_projection_selection_prefers_sparsity_then_loss() -> None:
+    assert prefer_sparse_projection(
+        incumbent_switches=None,
+        incumbent_loss=1.0,
+        candidate_switches=80,
+        candidate_loss=0.78,
+    )
+    assert prefer_sparse_projection(
+        incumbent_switches=80,
+        incumbent_loss=0.78,
+        candidate_switches=40,
+        candidate_loss=0.795,
+    )
+    assert not prefer_sparse_projection(
+        incumbent_switches=40,
+        incumbent_loss=0.795,
+        candidate_switches=80,
+        candidate_loss=0.78,
+    )
+    assert prefer_sparse_projection(
+        incumbent_switches=40,
+        incumbent_loss=0.795,
+        candidate_switches=40,
+        candidate_loss=0.79,
+    )
+
+
+def test_text_only_selector_requires_teacher_text_improvement() -> None:
+    reference = {"text_guard_cross_entropy": 2.0}
+    assert choose_text_loss_dominant_snapshot(
+        reference,
+        {"text_guard_cross_entropy": 1.98},
+        min_relative_loss_improvement=0.005,
+    )
+    assert not choose_text_loss_dominant_snapshot(
+        reference,
+        {"text_guard_cross_entropy": 1.995},
+        min_relative_loss_improvement=0.005,
+    )
+    assert not choose_text_loss_dominant_snapshot(
+        reference,
+        {"text_guard_cross_entropy": None},
+        min_relative_loss_improvement=0.005,
+    )
+
+
+def test_projection_source_ignores_full_macro_but_keeps_loss_guards() -> None:
+    reference = _validation_metrics()
+    macro_regressed = _validation_metrics(
+        balanced_loss=0.98,
+        macro_accuracy=0.60,
+        task_losses=(0.99, 1.99),
+    )
+    assert choose_projection_source_snapshot(
+        reference,
+        macro_regressed,
+        min_relative_loss_improvement=0.005,
+        max_per_task_loss_regression=0.005,
+    )
+    task_regressed = _validation_metrics(
+        balanced_loss=0.98,
+        macro_accuracy=0.70,
+        task_losses=(1.006, 1.9),
+    )
+    assert not choose_projection_source_snapshot(
+        reference,
+        task_regressed,
+        min_relative_loss_improvement=0.005,
+        max_per_task_loss_regression=0.005,
+    )
+
+
+def test_local_assignment_launcher_is_single_local_gpu_and_runs_formal_eval() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_8b_task_local_assignment_textguard_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "CUDA_VISIBLE_DEVICES" in launcher
+    assert "CUDA_PHYSICAL_DEVICE" in launcher
+    assert "10.30.0.14" not in launcher
+    assert "calibrate_task_local_assignments" in launcher
+    assert "evaluate_vector_checkpoint" in launcher
+    assert "evaluate_logical_checkpoint_lm_eval" in launcher
+    assert "--projection-stages 4" in launcher
+    assert 'OPTIMIZATION_OBJECTIVE="${OPTIMIZATION_OBJECTIVE:-task_adapted}"' in launcher
+    assert '--optimization-objective "${OPTIMIZATION_OBJECTIVE}"' in launcher
+    assert 'TASK_SPLIT_OFFSET="${TASK_SPLIT_OFFSET:-0}"' in launcher
+    assert '--task-split-offset "${TASK_SPLIT_OFFSET}"' in launcher
+    assert 'TEXT_TRAIN_START="${TEXT_TRAIN_START:-0}"' in launcher
+    assert 'TEXT_VALIDATION_START="${TEXT_VALIDATION_START:-4096}"' in launcher
+    assert 'TEXT_AUDIT_START="${TEXT_AUDIT_START:-4160}"' in launcher
+    assert '--text-train-rows "${TEXT_TRAIN_ROWS[@]}"' in launcher
+    assert '--text-validation-rows "${TEXT_VALIDATION_ROWS[@]}"' in launcher
+    assert '--text-audit-rows "${TEXT_AUDIT_ROWS[@]}"' in launcher
+    assert 'TEXT_SEQUENCE_LENGTH="${TEXT_SEQUENCE_LENGTH:-1024}"' in launcher
+    assert '--text-sequence-length "${TEXT_SEQUENCE_LENGTH}"' in launcher
+    assert 'RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-1}"' in launcher
+    assert 'if [[ "${RUN_FORMAL_EVAL}" == "0" ]]' in launcher
+    assert 'calibration_completed_no_formal_eval' in launcher
+    assert "20260821_215000_llama3_8b_full_staged_jointgroup160_officialgsq4096_128_512_seed0_gpu1" in launcher
+
+
+def test_text_teacher_only_launcher_reuses_matched_anchor_without_task_selection() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_text_teacher_only_assignment_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert 'OPTIMIZATION_OBJECTIVE="text_teacher_only"' in launcher
+    assert "20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512" in launcher
+    assert "TASK_TRAIN_PER_TASK=512" in launcher
+    assert "TEXT_TRAIN_COUNT=4096" in launcher
+    assert "TEXT_VALIDATION_START=4736" in launcher
+    assert "TEXT_AUDIT_START=4864" in launcher
+    assert "RUN_FORMAL_EVAL=1" in launcher
+    assert "CUDA_PHYSICAL_DEVICE" in launcher
+
+
+def test_local_assignment_launcher_exposes_layer_and_data_budget_contract() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_8b_task_local_assignment_textguard_local.sh"
+    ).read_text(encoding="utf-8")
+    assert 'CALIBRATION_LAYERS="${CALIBRATION_LAYERS:-28 29 30 31}"' in launcher
+    assert 'TASK_TRAIN_PER_TASK="${TASK_TRAIN_PER_TASK:-64}"' in launcher
+    assert 'TASK_VALIDATION_PER_TASK="${TASK_VALIDATION_PER_TASK:-64}"' in launcher
+    assert 'TASK_AUDIT_PER_TASK="${TASK_AUDIT_PER_TASK:-64}"' in launcher
+    assert 'TEXT_TRAIN_COUNT="${TEXT_TRAIN_COUNT:-80}"' in launcher
+    assert 'TEXT_VALIDATION_COUNT="${TEXT_VALIDATION_COUNT:-64}"' in launcher
+    assert 'TEXT_AUDIT_COUNT="${TEXT_AUDIT_COUNT:-64}"' in launcher
+    assert 'TEXT_SEQUENCE_LENGTH="${TEXT_SEQUENCE_LENGTH:-1024}"' in launcher
+    assert '--layers "${CALIBRATION_LAYER_IDS[@]}"' in launcher
+    assert '--train-per-task "${TASK_TRAIN_PER_TASK}"' in launcher
+    assert '--validation-per-task "${TASK_VALIDATION_PER_TASK}"' in launcher
+    assert '--audit-per-task "${TASK_AUDIT_PER_TASK}"' in launcher
+    assert '--text-sequence-length "${TEXT_SEQUENCE_LENGTH}"' in launcher
+
+
+def test_backward_frontier_launcher_uses_official_text_budget_and_one_local_gpu() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_8b_backward_frontier_assignment_official_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert 'CALIBRATION_LAYERS="24 25 26 27"' in launcher
+    assert "TASK_TRAIN_PER_TASK=512" in launcher
+    assert "TASK_VALIDATION_PER_TASK=256" in launcher
+    assert "TASK_AUDIT_PER_TASK=256" in launcher
+    assert "TEXT_TRAIN_START=0" in launcher
+    assert "TEXT_TRAIN_COUNT=4096" in launcher
+    assert "TEXT_VALIDATION_START=4096" in launcher
+    assert "TEXT_VALIDATION_COUNT=128" in launcher
+    assert "TEXT_AUDIT_START=4224" in launcher
+    assert "TEXT_AUDIT_COUNT=512" in launcher
+    assert "TEXT_SEQUENCE_LENGTH=4096" in launcher
+    assert "RUN_FORMAL_EVAL=1" in launcher
+    assert "CUDA_PHYSICAL_DEVICE" in launcher
+    assert "stage3_offset384" in launcher
+
+
+def test_llama3_1_matched_chain_quantizes_then_calibrates_on_one_local_gpu() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_matched_vector_assignment_chain_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert "Meta-Llama-3.1-8B-Instruct" in launcher
+    assert "llama3_1_8b_fineweb4736_c4guard640_5376x4096.pt" in launcher
+    assert "local C4" in launcher
+    assert "run_llama3_8b_staged_jointgroup160_official_gsq_full_local.sh" in launcher
+    assert "run_llama3_8b_task_local_assignment_textguard_local.sh" in launcher
+    assert '"${PYTHON}" -m lm_eval' in launcher
+    assert "arc_challenge,arc_easy,hellaswag,piqa,winogrande" in launcher
+    assert 'echo "dense_reference_started" > "${CHAIN_STATUS}"' in launcher
+    assert 'echo "dense_reference_reused" > "${CHAIN_STATUS}"' in launcher
+    assert "-name 'results_*.json'" in launcher
+    assert 'DENSE_RESULT_JSON="${dense_results[0]}"' in launcher
+    assert 'jq -e ".results" "${DENSE_RESULT_JSON}"' in launcher
+    assert 'CALIBRATION_LAYERS="28 29 30 31"' in launcher
+    assert "TASK_TRAIN_PER_TASK=512" in launcher
+    assert "TASK_VALIDATION_PER_TASK=256" in launcher
+    assert "TASK_AUDIT_PER_TASK=256" in launcher
+    assert "TEXT_TRAIN_COUNT=4096" in launcher
+    assert "TEXT_VALIDATION_START=4736" in launcher
+    assert "TEXT_VALIDATION_COUNT=128" in launcher
+    assert "TEXT_AUDIT_START=4864" in launcher
+    assert "TEXT_AUDIT_COUNT=512" in launcher
+    assert "TEXT_SEQUENCE_LENGTH=4096" in launcher
+    assert launcher.count('CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE}"') == 2
+    lines = [line.strip() for line in launcher.splitlines()]
+    dense_call = lines.index('"${PYTHON}" -m lm_eval \\')
+    vector_call = lines.index('"${VECTOR_LAUNCHER}"')
+    assignment_call = lines.index('"${ASSIGNMENT_LAUNCHER}"')
+    assert dense_call < vector_call < assignment_call
+    assert 'test -f "${VECTOR_CHECKPOINT}"' in launcher
+    assert 'echo "completed" > "${CHAIN_STATUS}"' in launcher
+
+
+def test_iterative_assignment_chain_is_single_gpu_and_evaluates_only_endpoint() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_8b_iterative_assignment_refinement_chain_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "CUDA_PHYSICAL_DEVICE" in launcher
+    assert "10.30.0.14" not in launcher
+    assert "TASK_SPLIT_OFFSET=384" in launcher
+    assert "TASK_SPLIT_OFFSET=576" in launcher
+    assert "TASK_SPLIT_OFFSET=768" in launcher
+    assert "TEXT_TRAIN_START=160" in launcher
+    assert "TEXT_VALIDATION_START=4352" in launcher
+    assert "TEXT_AUDIT_START=4416" in launcher
+    assert "TEXT_TRAIN_START=240" in launcher
+    assert "TEXT_VALIDATION_START=4480" in launcher
+    assert "TEXT_AUDIT_START=4544" in launcher
+    assert "TEXT_TRAIN_START=320" in launcher
+    assert "TEXT_VALIDATION_START=4608" in launcher
+    assert "TEXT_AUDIT_START=4672" in launcher
+    assert launcher.count("RUN_FORMAL_EVAL=0") == 2
+    assert launcher.count("RUN_FORMAL_EVAL=1") == 1
+    assert launcher.splitlines().count('"${STAGE_LAUNCHER}"') == 3

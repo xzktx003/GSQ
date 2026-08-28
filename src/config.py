@@ -39,14 +39,50 @@ class QuantizationConfig:
     groupsize: int = 128
     strength: float = 6
     logits_dtype: str = "bfloat16"
+    nowag_hessian_weight_mode: str = "original_corrected"
+    nowag_scale_init: str = "absmax"
+    nowag_scale_training: str = "trust_region"
+    nowag_scale_ratio_min: float = 2.0 / 3.0
+    nowag_scale_ratio_max: float = 1.5
+    nowag_scale_warmup_epochs: int = 2
+    nowag_codebook_trainable: bool = False
+    nowag_norm_trainable: bool = False
+    nowag_norm_ratio_min: float = 0.9
+    nowag_norm_ratio_max: float = 1.1
+    nowag_codebook_aware_gptq: bool = False
+    nowag_lloyd_iters: int = 100
+    nowag_seed: int = 0
+    nowag_eps: float = 1e-8
+    nowag_inline_steps: int = 2000
 
 
 @dataclass
 class TrainingConfig:
     num_epochs: int = 10
     device_microbatch_size: int = 16
+    # Retry the same logical training batch with progressively smaller device
+    # microbatches after a CUDA OOM.  This lets formal runs start aggressively
+    # without turning a single over-sized choice into a failed multi-day job.
+    oom_microbatch_backoff: bool = False
+    min_device_microbatch_size: int = 1
+    # Activation replay forwards a complete decoder layer and can peak much
+    # higher than the MLP-only training step.  Zero reuses device_microbatch_size.
+    activation_microbatch_size: int = 0
+    # Dense decoder layers can materialize the fixed attention output once and
+    # train the MLP directly, avoiding two redundant attention forwards in
+    # every GSQ step.  Kept opt-in for model families that need full-layer
+    # semantics during MLP fitting.
+    precompute_dense_mlp_inputs: bool = False
+    # Resume a layer from durable attention artifacts when the MLP artifact is
+    # still absent, instead of discarding a completed attention phase.
+    resume_partial_attention: bool = False
+    # Avoid a CUDA stream synchronization for every device microbatch.  The
+    # detached loss is converted to a Python scalar once per logical batch.
+    defer_train_loss_item_sync: bool = False
     lr1: float = 0.0001
     lr2: float = 0.00005
+    nowag_codebook_lr: float = 1e-6
+    nowag_norm_lr: float = 1e-6
     weight_decay: float = 1.0
     checkpoint_dir: str = "checkpoints"
     log_dir: str = "logs"
@@ -73,6 +109,7 @@ class GPTQConfig:
     static_groups: bool = False
     prunen: int = 0
     prunem: int = 0
+    skip: bool = False
 
 
 @dataclass
@@ -177,6 +214,21 @@ def _apply_env_overrides(cfg):
         cfg.training.log_dir = os.path.expandvars(os.environ["GSQ_LOG_DIR"])
     if "GSQ_ACT_CACHE_DIR" in os.environ:
         cfg.training.act_cache_dir = os.path.expandvars(os.environ["GSQ_ACT_CACHE_DIR"])
+    if "GSQ_ACT_CACHE_MMAP_THRESHOLD_GB" in os.environ:
+        threshold = float(os.environ["GSQ_ACT_CACHE_MMAP_THRESHOLD_GB"])
+        if threshold < 0:
+            raise ValueError("GSQ_ACT_CACHE_MMAP_THRESHOLD_GB must be non-negative")
+        cfg.training.act_cache_mmap_threshold_gb = threshold
+    if "GSQ_DEVICE_MICROBATCH_SIZE" in os.environ:
+        microbatch = int(os.environ["GSQ_DEVICE_MICROBATCH_SIZE"])
+        if microbatch <= 0:
+            raise ValueError("GSQ_DEVICE_MICROBATCH_SIZE must be positive")
+        cfg.training.device_microbatch_size = microbatch
+    if "GSQ_ACTIVATION_MICROBATCH_SIZE" in os.environ:
+        activation_microbatch = int(os.environ["GSQ_ACTIVATION_MICROBATCH_SIZE"])
+        if activation_microbatch <= 0:
+            raise ValueError("GSQ_ACTIVATION_MICROBATCH_SIZE must be positive")
+        cfg.training.activation_microbatch_size = activation_microbatch
     if "WANDB_PROJECT" in os.environ:
         cfg.wandb.project = os.path.expandvars(os.environ["WANDB_PROJECT"])
     elif not cfg.wandb.project.strip():

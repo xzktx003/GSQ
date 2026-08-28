@@ -1,0 +1,132 @@
+{
+  "timestamp": "2026-08-28T03:11:57+0800",
+  "experiment": "llama3_1_8b_matched_structure_aware_vector_gsq_complete",
+  "completed": true,
+  "chain_id": "20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2",
+  "purpose": "Direct same-model comparison of structure-aware Vector-GSQ against the public GSQ Llama-3.1-8B-Instruct five-task result.",
+  "execution": {
+    "host": "local",
+    "remote_10_30_0_14_used": false,
+    "physical_gpu": 2,
+    "visible_gpu_count": 1,
+    "chain_exit_code": 0,
+    "chain_status": "completed",
+    "completed_at": "2026-08-28T02:20:23+0800"
+  },
+  "model": "/data01/datasets/Meta-Llama-3.1-8B-Instruct/LLM-Research/Meta-Llama-3.1-8B-Instruct",
+  "quantization": {
+    "vector_dimension": 6,
+    "codebook_size": 4096,
+    "assignment_bits": 12,
+    "nominal_bits_per_weight": 2.0,
+    "logical_effective_bpp": 2.1207557091346154,
+    "quantized_layers": 32,
+    "quantized_linears": 224,
+    "group_size": 160,
+    "gptq_candidates": 128,
+    "gptq_concurrency": 7,
+    "source_elapsed_seconds": 196499.68076729774
+  },
+  "calibration": {
+    "fineweb_train_sequences": 4096,
+    "fineweb_validation_sequences": 128,
+    "gptq_sequences": 512,
+    "sequence_length": 4096,
+    "assignment_layers": [28, 29, 30, 31],
+    "tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "piqa",
+      "winogrande"
+    ],
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 256,
+    "local_candidates": 8,
+    "epochs": 2,
+    "trained_variables": "assignment_logits_only",
+    "proposal": "geometric_topk_then_task_gradient_first_order_selection",
+    "relaxation": "anchor_local_binary_concrete",
+    "selected_epoch": 1,
+    "selected_projection_fraction": 0.12500011363708677,
+    "switched_assignments": 549997,
+    "total_assignments": 145465344,
+    "switch_rate": 0.003780948677370192,
+    "audit_gate_passed": true,
+    "calibration_elapsed_seconds": 23204.699729204178,
+    "codebook_changed": false,
+    "normalizers_changed": false,
+    "group_scales_changed": false,
+    "logical_bitrate_changed": false
+  },
+  "selection_evidence": {
+    "baseline_validation_macro": 0.71953125,
+    "selected_validation_macro": 0.74140625,
+    "baseline_validation_balanced_loss": 0.8378455073779947,
+    "selected_validation_balanced_loss": 0.7854812967991875,
+    "baseline_validation_text_cross_entropy": 2.6605269676074386,
+    "selected_validation_text_cross_entropy": 2.4802531274035573,
+    "baseline_audit_macro": 0.69765625,
+    "candidate_audit_macro": 0.715625,
+    "baseline_audit_balanced_loss": 0.8598041956759062,
+    "candidate_audit_balanced_loss": 0.7831759593252343,
+    "baseline_audit_text_cross_entropy": 2.714074428891763,
+    "candidate_audit_text_cross_entropy": 2.5272821446415037
+  },
+  "fp16_protocol_anchor": {
+    "local_five_task_macro": 0.7364652846647178,
+    "gsq_public_five_task_macro": 0.7371,
+    "difference_percentage_points": -0.06347153352822055,
+    "allowed_difference_percentage_points": 0.5,
+    "protocol_gate_passed": true
+  },
+  "formal_results": {
+    "source_vector_gsq": {
+      "arc_challenge": 0.4726962457337884,
+      "arc_easy": 0.7609427609427609,
+      "hellaswag": 0.7013543118900617,
+      "lambada_openai": 0.6747525713176791,
+      "piqa": 0.7709466811751904,
+      "winogrande": 0.6992896606156275,
+      "macro_five": 0.6810459320714857,
+      "macro_six": 0.6799970386125179,
+      "wikitext2_test_ppl_seqlen_2048": 10.495976448059082
+    },
+    "structure_aware_vector_gsq": {
+      "arc_challenge": 0.49658703071672355,
+      "arc_easy": 0.7941919191919192,
+      "hellaswag": 0.6992630950009958,
+      "lambada_openai": 0.7149233456239084,
+      "piqa": 0.7714907508161044,
+      "winogrande": 0.6921862667719021,
+      "macro_five": 0.690743812499529,
+      "macro_six": 0.6947737346869256,
+      "wikitext2_test_ppl_seqlen_2048": 10.734671592712402
+    },
+    "paired_delta": {
+      "macro_five_percentage_points": 0.9697880428043315,
+      "macro_six_percentage_points": 1.477669607440768,
+      "ppl_relative_percent": 2.274158539079618
+    }
+  },
+  "gsq_public_comparison": {
+    "model": "Llama-3.1-8B-Instruct",
+    "logical_bpp": 2.13,
+    "five_task_macro": 0.6855,
+    "our_five_task_macro": 0.690743812499529,
+    "our_minus_gsq_percentage_points": 0.5243812499528988,
+    "numerically_exceeds_public_gsq": true,
+    "comparison_scope": "Same model and matched five-task metric; the FP16 protocol anchor passed. This is a single deterministic run and is not a statistical-significance claim."
+  },
+  "artifacts": {
+    "source_checkpoint": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_staged_tuning/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512/checkpoint.pt",
+    "final_checkpoint": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_task_local_assignment_textguard/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_assignment_l28_31_official4096_128_512/checkpoint.pt",
+    "calibration_summary": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_task_local_assignment_textguard/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_assignment_l28_31_official4096_128_512/calibration_summary.json",
+    "source_lm_eval": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_staged_tuning/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512/lm_eval/summary.json",
+    "final_lm_eval": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_task_local_assignment_textguard/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_assignment_l28_31_official4096_128_512/lm_eval/summary.json",
+    "source_ppl": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_staged_tuning/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512/ppl.json",
+    "final_ppl": "code/GSQ_nowag_d1_20260716_015355/experiments/results/local_task_local_assignment_textguard/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_assignment_l28_31_official4096_128_512/ppl.json"
+  },
+  "conclusion": "At 2.1208 logical bpp, structure-aware local assignment refinement reaches 69.0744% on the matched GSQ five-task suite, improving the paired Vector-GSQ source by 0.9698 percentage points and numerically exceeding public GSQ 68.55% by 0.5244 percentage points. The gain costs a 2.2742% WikiText2 PPL regression, so the result establishes downstream-accuracy superiority under the matched headline metric, not universal Pareto dominance."
+}

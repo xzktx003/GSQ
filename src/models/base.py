@@ -1,3 +1,4 @@
+import gc
 import os
 import re
 import time
@@ -15,9 +16,11 @@ from safetensors import safe_open
 from safetensors.torch import load_file as safe_load_file
 from safetensors.torch import save_file as safe_save_file
 from compressed_tensors import PackedQuantizationCompressor
+from compressed_tensors.quantization import QuantizationArgs, QuantizationScheme
 from contextlib import ExitStack
 from src.prior.quant import Quantizer
 from src.prior.gptq import GPTQ, rtn_quantize
+from src.quantization import is_nowag_state
 from src.utils.progress_reporter import report_gptq_calib, report_gptq_linear
 
 class BaseModelWrapper(ABC):
@@ -42,6 +45,10 @@ class BaseModelWrapper(ABC):
 
         self.tokenizer = tokenizer
         self.batch_size = batch_size
+        # Keep activation propagation independently bounded. main.py replaces
+        # this default with training.activation_microbatch_size (or the device
+        # training microbatch) after loading the experiment config.
+        self.activation_microbatch_size = batch_size
         self.model.seqlen = seqlen
         self.model.config.use_cache = False
 
@@ -317,46 +324,126 @@ class BaseModelWrapper(ABC):
         inputs["attention_mask"] = None
         return inputs
 
+    def _activation_batch_ranges(self, num_samples):
+        """Yield memory-bounded slices for decoder/MLP activation replay."""
+        microbatch_size = max(
+            1,
+            int(getattr(self, "activation_microbatch_size", self.batch_size)),
+        )
+        for start_idx in range(0, num_samples, microbatch_size):
+            yield start_idx, min(start_idx + microbatch_size, num_samples)
+
+    def _release_activation_memory(self):
+        """Release dead Python/CUDA allocations around activation replay."""
+        gc.collect()
+        if torch.cuda.is_available() and str(self.device).startswith("cuda"):
+            torch.cuda.empty_cache()
+
+    @staticmethod
+    def _is_cuda_oom_error(exc):
+        message = str(exc).lower()
+        return isinstance(exc, RuntimeError) and (
+            "cuda out of memory" in message
+            or ("out of memory" in message and "cuda" in message)
+        )
+
+    def _replay_activation_batches(self, data_all, forward_fn):
+        """Replay activations with persistent CUDA-OOM microbatch backoff."""
+        num_samples = data_all['input'].shape[0]
+        microbatch_size = max(1, int(self.activation_microbatch_size))
+        min_microbatch = max(
+            1, int(getattr(self, "min_activation_microbatch_size", 1))
+        )
+        allow_backoff = bool(
+            getattr(self, "activation_oom_microbatch_backoff", False)
+        )
+        start_idx = 0
+        while start_idx < num_samples:
+            end_idx = min(start_idx + microbatch_size, num_samples)
+            try:
+                x = data_all['input'][start_idx:end_idx].to(
+                    self.device, non_blocking=True
+                )
+                out = self._tensor_output(forward_fn(x))
+                out_cpu = out.detach().cpu()
+                data_all['input'][start_idx:end_idx] = out_cpu
+                del x, out, out_cpu
+                start_idx = end_idx
+            except RuntimeError as exc:
+                if not self._is_cuda_oom_error(exc):
+                    raise
+                self._release_activation_memory()
+                if not allow_backoff or microbatch_size <= min_microbatch:
+                    raise
+                next_microbatch = max(min_microbatch, microbatch_size // 2)
+                if next_microbatch >= microbatch_size:
+                    raise
+                if getattr(self, "rank", 0) == 0:
+                    print(
+                        "  Activation CUDA OOM at microbatch "
+                        f"{microbatch_size}; retrying with {next_microbatch}",
+                        flush=True,
+                    )
+                microbatch_size = next_microbatch
+                self.activation_microbatch_size = next_microbatch
+
     @torch.no_grad()
     def get_layer_activations(self, data_all):
         current_layer = self.get_layer_module(self.current_layer_idx)
-        for batch_idx in range((data_all['input'].size(0) + self.batch_size - 1) // self.batch_size):
-            start_idx, end_idx = batch_idx * self.batch_size, min((batch_idx + 1) * self.batch_size, data_all['input'].shape[0])
-            x = data_all['input'][start_idx:end_idx].to(self.device, non_blocking=True)
+        self._release_activation_memory()
+        try:
+            def forward_fn(x):
+                additional_layer_inputs = self._build_layer_inputs(x.shape[0])
+                return current_layer(x, **additional_layer_inputs)
 
-            additional_layer_inputs = self._build_layer_inputs(x.shape[0])
-            out = current_layer(x, **additional_layer_inputs)
-            if isinstance(out, tuple):
-                out = out[0]
-            data_all['input'][start_idx:end_idx] = out.detach().cpu()
+            self._replay_activation_batches(data_all, forward_fn)
+        finally:
+            self._release_activation_memory()
 
     @torch.no_grad()
     def get_mlp_input_all(self, data_all):
         num_samples = data_all['input'].shape[0]
-        num_batches = (num_samples + self.batch_size - 1) // self.batch_size
-        for batch_idx in range(num_batches):
-            start_idx, end_idx = batch_idx * self.batch_size, min((batch_idx + 1) * self.batch_size, num_samples)
-            data_all['input'][start_idx:end_idx] = self.get_mlp_input(data_all['input'][start_idx:end_idx].to(self.device)).detach().cpu()
+        self._release_activation_memory()
+        try:
+            self._replay_activation_batches(data_all, self.get_mlp_input)
+        finally:
+            self._release_activation_memory()
     
     @torch.no_grad()
     def get_mlp_output_all(self, data_all):
         num_samples = data_all['input'].shape[0]
-        num_batches = (num_samples + self.batch_size - 1) // self.batch_size
-        for batch_idx in range(num_batches):
-            start_idx, end_idx = batch_idx * self.batch_size, min((batch_idx + 1) * self.batch_size, num_samples)
-            data_all['input'][start_idx:end_idx] = self.get_mlp_output(data_all['input'][start_idx:end_idx].to(self.device)).detach().cpu()
+        self._release_activation_memory()
+        try:
+            self._replay_activation_batches(data_all, self.get_mlp_output)
+        finally:
+            self._release_activation_memory()
         
     @torch.no_grad()
     def get_loss(self, layer_inputs, layer_outputs):
         new_outputs = self.get_mlp_output(layer_inputs)
+        new_outputs = self._tensor_output(new_outputs)
+        layer_outputs = self._tensor_output(layer_outputs)
         val_loss = self.loss_fn(layer_outputs, new_outputs)
         return layer_inputs.detach().cpu(), new_outputs.detach().cpu(), val_loss.item()
+
+    def _tensor_output(self, output):
+        """Return the hidden-state tensor from HF layer outputs.
+
+        Decoder layers commonly return either a tensor or a tuple whose first
+        element is the hidden state.  MSE training compares hidden states only;
+        passing the full tuple into torch.nn.MSELoss breaks Uniform GSQ when a
+        layer returns cache/attention side outputs.
+        """
+        if isinstance(output, tuple):
+            return output[0]
+        return output
 
     def get_layer_initialization(self, trainer, gpt_all, config, logging, is_attn=False):
         if logging is not None:
             logging = logging.logger
         current_layer = self.get_layer_module(self.current_layer_idx)
         self.groupsize = config.quantization.groupsize
+        self.quantization_config.config_groups.group_0.weights.num_bits = int(config.gptq.wbits)
         subset = {}
         
         if is_attn:
@@ -430,7 +517,8 @@ class BaseModelWrapper(ABC):
             if hasattr(gpts[name], 'last_gptq_loss'):
                 gptq_losses.append(gpts[name].last_gptq_loss)
             if "q_proj" in name or "k_proj" in name:
-                self.update_quantized_weights(name, (Q, scales))
+                initialized = Q if is_nowag_state(Q) else (Q, scales)
+                self.update_quantized_weights(name, initialized)
                 if self.world_size > 1:
                     layer = self._get_layer_by_name(name.replace(".language_model", ""))
                     dist.broadcast(layer.weight.data, src=0)
@@ -441,16 +529,17 @@ class BaseModelWrapper(ABC):
         if gptq_losses:
             trainer.gptq_avg_loss = sum(gptq_losses) / len(gptq_losses)
 
-    def calculate_mse(self, batch, quantized_weights, self_attn, validation=False, accumulation_steps=1):
+    def calculate_mse(self, batch, quantized_weights, self_attn, validation=False,
+                      accumulation_steps=1, defer_item=False):
         with torch.no_grad():
-            out_fp = self.forward_with_quantized(batch, None, self_attn)
-        out_q = self.forward_with_quantized(batch, quantized_weights, self_attn)
+            out_fp = self._tensor_output(self.forward_with_quantized(batch, None, self_attn))
+        out_q = self._tensor_output(self.forward_with_quantized(batch, quantized_weights, self_attn))
 
         mse = self.loss_fn(out_q, out_fp)
         if not validation:
             (mse / accumulation_steps).backward()
 
-        return mse.item()
+        return mse.detach() if defer_item else mse.item()
 
     def forward_with_quantized(self, batch, quantized_weights, self_attn):
         class LinearWeightHook:
@@ -497,7 +586,7 @@ class BaseModelWrapper(ABC):
                 else:
                     additional_layer_inputs = self._build_layer_inputs(batch.shape[0])
                     output = current_layer(batch, **additional_layer_inputs)
-            return output
+            return self._tensor_output(output)
         finally:
             hooks.clear()
 
@@ -516,10 +605,17 @@ class BaseModelWrapper(ABC):
         
     def update_quantized_weights(self, layer_name, quantized_weights):
         layer = self._get_layer_by_name(layer_name.replace(".language_model", ""))
-        self.temp_weights[layer_name] = layer.weight.data
-        self.temp_weights[f"{layer_name}.scale"] = quantized_weights[1]
+        if layer_name not in self.temp_weights:
+            self.temp_weights[layer_name] = layer.weight.data
+        if is_nowag_state(quantized_weights):
+            self.temp_weights[f"{layer_name}.scale"] = quantized_weights["scale"]
+            self.temp_weights[f"{layer_name}.quant_state"] = quantized_weights
+            hard_weight = quantized_weights["weight"]
+        else:
+            self.temp_weights[f"{layer_name}.scale"] = quantized_weights[1]
+            hard_weight = quantized_weights[0]
         with torch.no_grad():
-            layer.weight.data = quantized_weights[0].to(self.device).to(layer.weight.data.dtype)
+            layer.weight.data = hard_weight.to(self.device).to(layer.weight.data.dtype)
         
     def get_current_layer(self):
         return f"{self.layer_prefix}.{self.current_layer_idx}"
@@ -541,20 +637,57 @@ class BaseModelWrapper(ABC):
         raise TypeError(f"Expected torch.dtype or str, got {type(x)}")
     
     def _compress_weight(self, weight, scale):
-        # Adapter for the post-0.15 compressed_tensors API: PackedQuantizationCompressor
-        # is now state-dict / scheme based (compress(state_dict, scheme)) instead of
-        # the old per-tensor compress_weight(weight=, scale=, quantization_args=).
         self.quantization_config.config_groups.group_0.weights.group_size = self.groupsize
-        scheme = self.quantization_config.config_groups.group_0
+        quantization_args = self._packed_weight_args()
+        if hasattr(self.compressor, "compress_weight"):
+            return self.compressor.compress_weight(
+                weight=weight,
+                scale=scale,
+                quantization_args=quantization_args,
+            )
         return self.compressor.compress(
             {"weight": weight, "weight_scale": scale},
-            scheme,
+            self._packed_weight_scheme(quantization_args),
         )
+
+    def _decompress_weight(self, compressed_data):
+        quantization_args = self._packed_weight_args()
+        if hasattr(self.compressor, "decompress_weight"):
+            return self.compressor.decompress_weight(
+                compressed_data,
+                quantization_args,
+            )
+        return self.compressor.decompress(
+            compressed_data,
+            self._packed_weight_scheme(quantization_args),
+        )["weight"]
+
+    def _packed_weight_args(self):
+        weights = self.quantization_config.config_groups.group_0.weights
+        return QuantizationArgs(
+            num_bits=int(weights.num_bits),
+            type=weights.type,
+            symmetric=bool(weights.symmetric),
+            group_size=int(weights.group_size),
+            strategy=weights.strategy,
+        )
+
+    def _packed_weight_scheme(self, quantization_args):
+        return QuantizationScheme(targets=["Linear"], weights=quantization_args)
 
     def save_to_disc(self, pfx, pairs):
         os.makedirs(self.save_dir, exist_ok=True)
         to_save = {}
         for name, pair in pairs.items():
+            if is_nowag_state(pair):
+                base = f"{pfx}.{name}"
+                to_save[base + ".weight"] = pair["weight"].detach().cpu()
+                for field in (
+                    "assignments", "scale0", "scale", "log_scale", "codebook",
+                    "row_norm", "col_norm", "groupsize",
+                ):
+                    to_save[base + f".nowag_{field}"] = pair[field].detach().cpu()
+                continue
             scale = pair[1][0] if isinstance(pair[1], tuple) else pair[1]
             scale_cpu = scale.detach().cpu()
             compressed = self._compress_weight(pair[0].detach().cpu(), scale_cpu)
@@ -609,23 +742,33 @@ class BaseModelWrapper(ABC):
             path = os.path.join(self.save_dir, f"{safe}.safetensors")
             safe_save_file(to_save, path)
 
-    def load_from_disc(self, layer_name):
+    def _component_files(self, layer_name, components):
         prefixes = self._layer_prefixes(layer_name)
         if isinstance(prefixes, str):
             prefixes = [prefixes]
 
         files = {}
-        for item in ("non_mlp", "mlp"):
+        for item in components:
             if item not in prefixes:
                 continue
             for p in prefixes[item]:
                 base = p.replace('.', '_')
                 st = os.path.join(self.save_dir, f"{base}.safetensors")
                 files[p] = st
+        return files
+
+    def saved_components_available(self, layer_name, components):
+        files = self._component_files(layer_name, components)
+        return bool(files) and all(os.path.isfile(path) for path in files.values())
+
+    def load_from_disc(self, layer_name, components=("non_mlp", "mlp")):
+        files = self._component_files(layer_name, components)
 
         for p, path in files.items():
             tensors = safe_load_file(path, device="cpu")
             for name in tensors.keys():
+                if ".nowag_" in name:
+                    continue
                 if name.endswith(".weight_shape") or name.endswith(".weight_scale") or name.endswith("inv_freq"):
                     continue
                 if name.endswith(".weight_packed"):
@@ -635,11 +778,7 @@ class BaseModelWrapper(ABC):
                         "weight_scale": tensors[f"{base}.weight_scale"],
                         "weight_shape": tensors[f"{base}.weight_shape"]
                     }
-                    decompressed = self.compressor.decompress(
-                        compressed_data,
-                        self.quantization_config.config_groups.group_0,
-                    )
-                    W_deq = decompressed["weight"]
+                    W_deq = self._decompress_weight(compressed_data)
 
                     weight_key = f"{base}.weight".replace(".language_model", "")
                     if self.fused_experts:

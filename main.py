@@ -4,7 +4,10 @@ import yaml
 from datetime import timedelta
 import torch
 import torch.nn as nn
-import wandb
+try:
+    import wandb
+except ImportError:
+    from compat import wandb
 try:
     from dotenv import load_dotenv
 except ImportError:
@@ -252,6 +255,13 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                               and count > config.quantization.start_layer)
 
             if needs_training and not is_already_done:
+                dense_mlp_inputs_precomputed = False
+                resume_attention_phase = bool(
+                    config.training.resume_partial_attention
+                    and layer_idx == resume_from_layer + 1
+                    and model.saved_components_available(current_layer, ("non_mlp",))
+                    and not model.saved_components_available(current_layer, ("mlp",))
+                )
                 if GLOBAL_RANK == 0:
                     init_label = config.quantization.init_method.upper()
                     logger.logger.info(f"Starting {'quantization' if gsq_enabled else init_label + '-only'} for layer: {current_layer}")
@@ -265,18 +275,27 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                     report_layer(layer_idx, num_layers, config.quantization.init_method.upper(), elapsed_total)
 
                 if config.quantization.self_attn and not model.is_moe:
-                    trainer = QuantizationTrainer(model, config, dtype, self_attn=True)
-                    model.get_layer_initialization(trainer, gpt_all, config, logger, is_attn=True)
-                    torch.cuda.synchronize()
-                    gc.collect()
-                    torch.cuda.empty_cache()
-                    if gsq_enabled:
-                        trainer.train_layer(current_layer, train_all, val_all, logger,
-                                            layer_idx=layer_idx, num_layers=num_layers)
-                    del trainer
-                    if GLOBAL_RANK == 0:
-                        model.save_prefixes_to_disc(model._layer_prefixes(current_layer)['non_mlp'], exclude=["self_attn"])
-                        model.save_attention_to_disc(f"{model.layer_prefix}.{count-1}.self_attn")
+                    if resume_attention_phase:
+                        if GLOBAL_RANK == 0:
+                            report_pipeline(
+                                f"Resuming {current_layer} from completed attention artifacts"
+                            )
+                        model.load_from_disc(current_layer, components=("non_mlp",))
+                    else:
+                        trainer = QuantizationTrainer(model, config, dtype, self_attn=True)
+                        model.get_layer_initialization(trainer, gpt_all, config, logger, is_attn=True)
+                        torch.cuda.synchronize()
+                        gc.collect()
+                        torch.cuda.empty_cache()
+                        if gsq_enabled:
+                            trainer.train_layer(current_layer, train_all, val_all, logger,
+                                                layer_idx=layer_idx, num_layers=num_layers)
+                        else:
+                            trainer.save_initialized_layer()
+                        del trainer
+                        if GLOBAL_RANK == 0:
+                            model.save_prefixes_to_disc(model._layer_prefixes(current_layer)['non_mlp'], exclude=["self_attn"])
+                            model.save_attention_to_disc(f"{model.layer_prefix}.{count-1}.self_attn")
                 else:
                     if GLOBAL_RANK == 0:
                         model.save_prefixes_to_disc(model._layer_prefixes(current_layer)['non_mlp'])
@@ -296,6 +315,15 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                     if model.is_moe:
                         model.get_mlp_input_all(train_all)
                         model.get_mlp_input_all(val_all)
+                    elif config.training.precompute_dense_mlp_inputs:
+                        if GLOBAL_RANK == 0:
+                            report_pipeline(
+                                "Precomputing fixed attention outputs for dense MLP training"
+                            )
+                        model.get_mlp_input_all(train_all)
+                        model.get_mlp_input_all(val_all)
+                        model.dense_mlp_inputs_precomputed = True
+                        dense_mlp_inputs_precomputed = True
 
                     torch.cuda.synchronize()
                     gc.collect()
@@ -308,6 +336,7 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                     train_start = time.time()
                     trainer.train_layer(current_layer, train_all, val_all, logger,
                                         layer_idx=layer_idx, num_layers=num_layers)
+                    model.dense_mlp_inputs_precomputed = False
                     torch.cuda.synchronize()
                     train_time = time.time() - train_start
                     train_times.append(train_time)
@@ -316,8 +345,7 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                     if model.is_moe:
                         model.save_moe_experts_to_disc()
                     elif GLOBAL_RANK == 0:
-                        mlp_pfx = f"{model.layer_prefix}.{count-1}.mlp"
-                        model.save_mlp_to_disc(mlp_pfx)
+                        trainer.save_initialized_layer()
 
                 model.temp_weights.clear()
 
@@ -398,8 +426,12 @@ def train_all_layers(model, train_loader, val_loader, gpt_loader, logger, config
                         model.get_layer_activations(train_all)
                         model.get_layer_activations(val_all)
                 else:
-                    model.get_layer_activations(train_all)
-                    model.get_layer_activations(val_all)
+                    if dense_mlp_inputs_precomputed:
+                        model.get_mlp_output_all(train_all)
+                        model.get_mlp_output_all(val_all)
+                    else:
+                        model.get_layer_activations(train_all)
+                        model.get_layer_activations(val_all)
 
                 if GLOBAL_RANK == 0:
                     report_pipeline("Writing progress.json (resume state)")
@@ -620,6 +652,26 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(config.model.name, use_fast=True, trust_remote_code=True)
     per_rank_batch = max(1, config.data.batch_size // world_size)
     model = get_model_wrapper(config.model.name, tokenizer, per_rank_batch, config.data.max_length, resolve_device(), config.model.dtype, world_size, dummy=config.model.dummy)
+    configured_activation_microbatch = config.training.activation_microbatch_size
+    model.activation_microbatch_size = max(
+        1,
+        configured_activation_microbatch or config.training.device_microbatch_size,
+    )
+    model.activation_oom_microbatch_backoff = config.training.oom_microbatch_backoff
+    model.min_activation_microbatch_size = config.training.min_device_microbatch_size
+    if GLOBAL_RANK == 0:
+        report_pipeline(
+            "Activation propagation microbatch: "
+            f"{model.activation_microbatch_size} "
+            f"(calibration batch per rank: {per_rank_batch})"
+        )
+    # Resume can load a packed prefix before get_layer_initialization() has a
+    # chance to propagate the active bit-width/group-size into the compressor.
+    # Set both immediately so 2-bit checkpoints are never decoded as 4-bit.
+    model.groupsize = config.quantization.groupsize
+    packed_weights = model.quantization_config.config_groups.group_0.weights
+    packed_weights.group_size = config.quantization.groupsize
+    packed_weights.num_bits = int(config.gptq.wbits)
     model.meta_init_std = config.training.meta_init_std
     model.calib_report_divisor = config.logging.calib_report_divisor
     model.batch_report_divisor = config.logging.batch_report_divisor

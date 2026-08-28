@@ -1,0 +1,75 @@
+{
+  "timestamp": "2026-08-28T19:20:42+0800",
+  "experiment": "llama3_1_8b_matched_task_group_scale",
+  "completed": true,
+  "exit_code": 0,
+  "device": "local_physical_gpu2_only",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source_checkpoint": "local_staged_tuning/20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512/checkpoint.pt",
+  "result_directory": "local_matched_task_group_scale/20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2",
+  "protocol": {
+    "layers": [28, 29, 30, 31],
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 256,
+    "text_train_rows": 4096,
+    "text_validation_rows": 128,
+    "text_audit_rows": 512,
+    "text_sequence_length": 4096,
+    "ppl_sequence_length": 2048,
+    "lm_eval_tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "lambada_openai",
+      "piqa",
+      "winogrande"
+    ]
+  },
+  "selection": {
+    "best_epoch": 2,
+    "audit_gate_passed": true,
+    "baseline_validation_macro_accuracy": 0.71953125,
+    "selected_validation_macro_accuracy": 0.76328125,
+    "baseline_audit_macro_accuracy": 0.69765625,
+    "selected_audit_macro_accuracy": 0.76015625,
+    "baseline_validation_text_cross_entropy": 2.6605269676074386,
+    "selected_validation_text_cross_entropy": 2.4410949209704995,
+    "baseline_audit_text_cross_entropy": 2.714074428891763,
+    "selected_audit_text_cross_entropy": 2.486849336186424
+  },
+  "checkpoint_contract": {
+    "logical_effective_bpp": 2.1207557091346154,
+    "assignments_changed": false,
+    "codebooks_changed": false,
+    "group_scales_changed": true,
+    "group_scale_dtype": "float16",
+    "logical_bitrate_changed": false,
+    "all_fresh_reconstructions_exact": true
+  },
+  "formal_results": {
+    "ppl_wikitext2_test": 10.944756507873535,
+    "arc_challenge": 0.537542662116041,
+    "arc_easy": 0.7857744107744108,
+    "hellaswag": 0.7754431388169687,
+    "lambada_openai": 0.6759169415874248,
+    "piqa": 0.795429815016322,
+    "winogrande": 0.7332280978689818,
+    "macro6": 0.7172225110300249,
+    "macro5_without_lambada": 0.7254836249185448
+  },
+  "paired_deltas": {
+    "versus_source_macro6_percentage_points": 3.7225472417507,
+    "versus_source_macro5_percentage_points": 4.44376928470591,
+    "versus_source_ppl_relative_percent": 4.2757342495508555,
+    "versus_assignment_macro6_percentage_points": 2.24487763430993,
+    "versus_assignment_macro5_percentage_points": 3.47398124190158,
+    "versus_assignment_ppl_relative_percent": 1.957068861834177
+  },
+  "timing_seconds": {
+    "calibration": 5353.987629413605,
+    "ppl": 55.511460065841675,
+    "lm_eval": 1597.202267408371
+  },
+  "conclusion": "Under exactly matched task/text supervision and deployment bitrate, continuous group-scale adaptation provides larger downstream gains than assignment-only adaptation, while assignment-only preserves WikiText2 perplexity better. The two coordinates form a real accuracy-versus-language-modeling trade-off and motivate a jointly gated method rather than an assignment-only superiority claim."
+}

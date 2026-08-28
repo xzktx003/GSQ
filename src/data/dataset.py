@@ -1,5 +1,7 @@
 import os
 import glob
+import fcntl
+import hashlib
 import torch
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -133,16 +135,73 @@ def c4(tokenizer, batch_size, train_samples, val_samples, gpt_samples, num_worke
 
 def fineweb_edu(tokenizer, batch_size, train_samples, val_samples, gpt_samples, num_workers, max_length,
                 shuffle_seed=1234, shuffle_buffer_size=100_000, seed=42, **_kw):
-    all_data = load_dataset(
-        "HuggingFaceFW/fineweb-edu", 
-        "sample-10BT",
-        split='train',
-        streaming=True
-    )
+    rank, world_size = _get_dist_info()
+    total_samples = train_samples + val_samples + gpt_samples
 
-    all_data = all_data.shuffle(seed=seed, buffer_size=shuffle_buffer_size)
-    
-    all_tokens = make_concat_chunks(all_data, tokenizer, max_length, train_samples + val_samples + gpt_samples, seed=shuffle_seed)
+    if rank == 0 or world_size <= 1:
+        cache_root = os.environ.get(
+            "GSQ_FINEWEB_CACHE_DIR",
+            os.path.join(os.path.expanduser("~"), ".cache", "gsq", "fineweb_edu"),
+        )
+        os.makedirs(cache_root, exist_ok=True)
+        tokenizer_id = getattr(tokenizer, "name_or_path", tokenizer.__class__.__name__)
+        identity = (
+            f"sample-10BT|{tokenizer_id}|len={max_length}|n={total_samples}|"
+            f"seed={seed}|shuffle={shuffle_seed}|buffer={shuffle_buffer_size}"
+        )
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:20]
+        cache_path = os.path.join(cache_root, f"chunks_{digest}.pt")
+        lock_path = cache_path + ".lock"
+
+        with open(lock_path, "a+") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            if os.path.isfile(cache_path):
+                payload = torch.load(cache_path, map_location="cpu", weights_only=True)
+                stacked = payload["input_ids"]
+                if tuple(stacked.shape) != (total_samples, max_length):
+                    raise RuntimeError(
+                        f"FineWeb token cache shape {tuple(stacked.shape)} does not match "
+                        f"{(total_samples, max_length)}: {cache_path}"
+                    )
+                print(f"Loaded FineWeb token cache: {cache_path}", flush=True)
+            else:
+                print(
+                    f"Building shared FineWeb token cache ({total_samples}x{max_length}): "
+                    f"{cache_path}",
+                    flush=True,
+                )
+                all_data = load_dataset(
+                    "HuggingFaceFW/fineweb-edu",
+                    "sample-10BT",
+                    split="train",
+                    streaming=True,
+                )
+                all_data = all_data.shuffle(seed=seed, buffer_size=shuffle_buffer_size)
+                chunks = make_concat_chunks(
+                    all_data,
+                    tokenizer,
+                    max_length,
+                    total_samples,
+                    seed=shuffle_seed,
+                )
+                if len(chunks) != total_samples:
+                    raise RuntimeError(
+                        f"FineWeb stream produced {len(chunks)} chunks; expected {total_samples}"
+                    )
+                stacked = torch.stack(chunks)
+                tmp_path = f"{cache_path}.tmp.{os.getpid()}"
+                torch.save({"identity": identity, "input_ids": stacked}, tmp_path)
+                os.replace(tmp_path, cache_path)
+                print(f"Saved FineWeb token cache: {cache_path}", flush=True)
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        all_tokens = [stacked[i] for i in range(stacked.shape[0])]
+    else:
+        all_tokens = [torch.zeros(max_length, dtype=torch.long)]
+
+    if world_size > 1:
+        all_tokens = _broadcast_chunks(all_tokens, rank, world_size)
+    if rank == 0:
+        print(f"FineWeb dataset ready: {len(all_tokens)} chunks", flush=True)
 
     train_split = _maybe_shard(all_tokens[:train_samples])
     val_split = _maybe_shard(all_tokens[train_samples:train_samples+val_samples])

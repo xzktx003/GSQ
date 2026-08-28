@@ -1,0 +1,67 @@
+{
+  "timestamp": "2026-08-28T16:22:26+08:00",
+  "completed": true,
+  "experiment": "llama3_1_8b_text_teacher_only_local_assignment_fairness_ablation",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source": {
+    "logical_bpp": 2.1207557091346154,
+    "ppl": 10.495976448059082,
+    "macro_six": 0.6799970386125179,
+    "macro_five": 0.6810459320714857
+  },
+  "method": {
+    "optimization_objective": "text_teacher_only",
+    "labeled_task_examples_used_for_optimization_or_selection": false,
+    "layers": [28, 29, 30, 31],
+    "proposal": "8-way geometric neighborhood followed by dense-teacher text-gradient alternative selection",
+    "relaxation": "anchor-local binary Concrete",
+    "selection": "nested confidence projection using held-out C4 teacher-text CE only",
+    "audit": "independent held-out C4 teacher-text CE only"
+  },
+  "selection": {
+    "projection": "epoch_1_positive_switches_top_one_eighth",
+    "switched_assignments": 671679,
+    "total_target_assignments": 145465344,
+    "switch_rate": 0.004617450325487836,
+    "validation_text_ce_before": 2.6605269676074386,
+    "validation_text_ce_after": 2.620239739306271,
+    "validation_relative_change_percent": -1.514257,
+    "audit_text_ce_before": 2.714074428891763,
+    "audit_text_ce_after": 2.6681895430665463,
+    "audit_relative_change_percent": -1.690627,
+    "audit_gate_passed": true
+  },
+  "formal_result": {
+    "logical_bpp": 2.1207557091346154,
+    "wikitext2_ppl": 12.260351181030273,
+    "ppl_relative_change_percent": 16.810010,
+    "tasks": {
+      "arc_challenge": 0.4709897610921502,
+      "arc_easy": 0.7449494949494949,
+      "hellaswag": 0.6871141206930891,
+      "lambada_openai": 0.5949932078400931,
+      "piqa": 0.7682263329706203,
+      "winogrande": 0.6890292028413575
+    },
+    "macro_six": 0.6592170200644675,
+    "macro_six_delta_pp": -2.078002,
+    "macro_five": 0.6720617825093423,
+    "macro_five_delta_pp": -0.898415
+  },
+  "checkpoint_contract": {
+    "assignments_changed": true,
+    "codebooks_changed": false,
+    "normalizers_changed": false,
+    "group_scales_changed": false,
+    "logical_bitrate_changed": false,
+    "untouched_states_exact": true,
+    "fixed_metadata_exact": true,
+    "reconstruction_max_abs": 0.0
+  },
+  "timing": {
+    "calibration_seconds": 12044.982156515121,
+    "ppl_seconds": 55.47102499008179,
+    "lm_eval_seconds": 1557.3283596038818
+  },
+  "conclusion": "The label-free teacher-text objective improves its held-out C4 proxy but substantially worsens WikiText2 PPL and zero-shot accuracy. Current local assignment learning is therefore supported as task-adapted quantization, not as a task-agnostic PTQ improvement; local top-k teacher CE is not a reliable proxy for cross-corpus language-model quality."
+}

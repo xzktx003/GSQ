@@ -4,8 +4,11 @@ import torch
 import math
 import gc
 import torch.distributed as dist
+from contextlib import ExitStack
 from safetensors.torch import save_file as safe_save_file
+from accelerate.utils import set_module_tensor_to_device
 from .base import BaseModelWrapper
+from src.quantization import is_nowag_state
 from src.evaluation.wiki_eval import *
 from src.utils.progress_reporter import report_ppl_layer
 
@@ -18,9 +21,14 @@ class Qwen3Wrapper(BaseModelWrapper):
     def get_mlp_input(self, batch):
         current_layer = self.get_layer_module(self.current_layer_idx)
 
-        additional_layer_inputs = {"attention_mask": None}
-        for k, v in self.kwargs.items():
-            additional_layer_inputs[k] = v
+        additional_layer_inputs = self._build_layer_inputs(batch.shape[0])
+        if "position_embeddings" not in additional_layer_inputs:
+            position_ids = torch.arange(
+                batch.shape[1], device=batch.device, dtype=torch.long
+            ).unsqueeze(0).expand(batch.shape[0], -1)
+            additional_layer_inputs["position_embeddings"] = self.model.model.rotary_emb(
+                batch, position_ids
+            )
 
         hidden_states = current_layer.input_layernorm(batch)
         hidden_states, _ = current_layer.self_attn(hidden_states, **additional_layer_inputs)
@@ -32,6 +40,73 @@ class Qwen3Wrapper(BaseModelWrapper):
         hidden_states = current_layer.post_attention_layernorm(mlp_input_batch)
         hidden_states = current_layer.mlp(hidden_states)
         return hidden_states + mlp_input_batch
+
+    def _get_mlp_output_with_quantized(self, batch, quantized_weights):
+        """Run only the MLP while preserving gradients to replacement weights."""
+        current_layer = self.get_layer_module(self.current_layer_idx)
+        hooks = []
+
+        class LinearWeightHook:
+            def __init__(self, module, quantized_weight):
+                self.module = module
+                self.quantized_weight = quantized_weight
+                self.original_forward = module.forward
+
+            def __enter__(self):
+                def new_forward(module_self, x):
+                    return torch.nn.functional.linear(
+                        x, self.quantized_weight, self.module.bias
+                    )
+
+                self.module.forward = new_forward.__get__(
+                    self.module, torch.nn.Linear
+                )
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                self.module.forward = self.original_forward
+
+        try:
+            for name, module in current_layer.mlp.named_modules():
+                if not isinstance(module, torch.nn.Linear):
+                    continue
+                key = f"{self.get_current_layer()}.mlp.{name}"
+                if key in quantized_weights:
+                    hooks.append(LinearWeightHook(module, quantized_weights[key]))
+
+            with ExitStack() as stack:
+                for hook in hooks:
+                    stack.enter_context(hook)
+                return self._tensor_output(self.get_mlp_output(batch))
+        finally:
+            hooks.clear()
+
+    def calculate_mse(
+        self,
+        batch,
+        quantized_weights,
+        self_attn,
+        validation=False,
+        accumulation_steps=1,
+        defer_item=False,
+    ):
+        if self_attn or not getattr(self, "dense_mlp_inputs_precomputed", False):
+            return super().calculate_mse(
+                batch,
+                quantized_weights,
+                self_attn,
+                validation=validation,
+                accumulation_steps=accumulation_steps,
+                defer_item=defer_item,
+            )
+
+        with torch.no_grad():
+            out_fp = self._tensor_output(self.get_mlp_output(batch))
+        with torch.set_grad_enabled(not validation):
+            out_q = self._get_mlp_output_with_quantized(batch, quantized_weights)
+            mse = self.loss_fn(out_q, out_fp)
+            if not validation:
+                (mse / accumulation_steps).backward()
+        return mse.detach() if defer_item else mse.item()
 
     def get_layer_module(self, idx):
         return self.model.model.layers[idx]
@@ -57,13 +132,27 @@ class Qwen3Wrapper(BaseModelWrapper):
             self._offload_names_to_meta(names)
 
     def move_output_heads_to(self, device):
-        names = []
-        names += self._names_from_ckpt("model.norm")
-        names += self._names_from_ckpt("lm_head")
+        norm_names = self._names_from_ckpt("model.norm")
+        head_names = self._names_from_ckpt("lm_head")
         if device == "cuda":
-            self._set_tensors(names)
+            self._set_tensors(norm_names + head_names)
+            if not head_names and self.model.config.tie_word_embeddings:
+                embedding = self.model.model.embed_tokens.weight
+                if embedding.device.type == "meta":
+                    raise RuntimeError(
+                        "tied lm_head requires materialized embedding weights"
+                    )
+                set_module_tensor_to_device(
+                    self.model,
+                    "lm_head.weight",
+                    self.device,
+                    value=embedding.detach(),
+                    dtype=embedding.dtype,
+                )
         else:
-            self._offload_names_to_meta(names)
+            self._offload_names_to_meta(norm_names + head_names)
+            if not head_names and self.model.config.tie_word_embeddings:
+                set_module_tensor_to_device(self.model, "lm_head.weight", "meta")
 
     def save_attention_to_disc(self, pfx):
         os.makedirs(self.save_dir, exist_ok=True)
@@ -74,12 +163,20 @@ class Qwen3Wrapper(BaseModelWrapper):
         for name in compressed_attn_layers:
             base = f"{pfx}.{name}"
             module = self.model.get_submodule(base)
+            state = self.temp_weights.get(f"{base}.quant_state")
+            if is_nowag_state(state):
+                to_save[base + ".weight"] = state["weight"].detach().cpu()
+                for field in (
+                    "assignments", "scale0", "scale", "log_scale", "codebook",
+                    "row_norm", "col_norm", "groupsize",
+                ):
+                    to_save[base + f".nowag_{field}"] = state[field].detach().cpu()
+                continue
             if isinstance(self.temp_weights[f"{base}.scale"], tuple):
                 self.temp_weights[f"{base}.scale"] = self.temp_weights[f"{base}.scale"][0]
-            compressed = self.compressor.compress_weight(
-                weight=module.weight.data.detach().cpu(),
-                scale=self.temp_weights[f"{base}.scale"].detach().cpu(),
-                quantization_args=self.quantization_config.config_groups.group_0.weights
+            compressed = self._compress_weight(
+                module.weight.data.detach().cpu(),
+                self.temp_weights[f"{base}.scale"].detach().cpu(),
             )
             to_save[base + ".weight_packed"] = compressed["weight_packed"]
             to_save[base + ".weight_scale"]  = self.temp_weights[f"{base}.scale"].detach().cpu()

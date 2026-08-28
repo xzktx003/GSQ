@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import argparse
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import torch
+
+from experiments.nowag_d6.diagnose_block_vector_gsq import LINEAR_NAMES
+from experiments.nowag_d6 import run_prefix_vector_gsq as runner
+
+
+def _logical_state(*, group_scale: bool = True) -> dict[str, torch.Tensor]:
+    state = {
+        "assignments": torch.tensor([0, 1, 2, 3], dtype=torch.int32),
+        "codebook": torch.arange(8, dtype=torch.float16).reshape(4, 2),
+        "row_norm": torch.tensor([1.0, 2.0], dtype=torch.float16),
+        "col_norm": torch.tensor([1.0, 1.5, 2.0, 2.5], dtype=torch.float16),
+        "shape": torch.tensor([2, 4], dtype=torch.int32),
+        "vector_dim": torch.tensor(2, dtype=torch.int32),
+        "assignment_bits": torch.tensor(2, dtype=torch.int32),
+    }
+    if group_scale:
+        state["group_scale"] = torch.ones(2, 2, dtype=torch.float16)
+        state["group_size"] = torch.tensor(2, dtype=torch.int32)
+    return state
+
+
+def _checkpoint(layer_count: int = 2) -> dict[str, object]:
+    return {
+        "metadata": {
+            "model": "/models/llama",
+            "model_family": "llama",
+            "stage": "gsq",
+            "seed": 0,
+            "vector_dim": 2,
+            "bits_per_weight": 1.0,
+            "gsq_objective": "staged",
+            "train_sequences": 16,
+            "validation_sequences": 4,
+            "calib_sequences": 8,
+        },
+        "layers": {
+            str(index): {
+                name: _logical_state() for name in LINEAR_NAMES
+            }
+            for index in range(layer_count)
+        },
+    }
+
+
+def _result(layer_count: int = 2) -> dict[str, object]:
+    return {
+        "model_family": "llama",
+        "layers": [{"layer": index} for index in range(layer_count)],
+        "prefix_ppl": {},
+    }
+
+
+def _args() -> argparse.Namespace:
+    return argparse.Namespace(
+        model="/models/llama",
+        stage="gsq",
+        seed=0,
+        vector_dim=2,
+        bits_per_weight=1.0,
+        gsq_objective="staged",
+        train_sequences=16,
+        validation_sequences=4,
+        calib_sequences=8,
+        max_layers=4,
+    )
+
+
+def test_resume_artifacts_require_contiguous_matching_completed_layers() -> None:
+    checkpoint = _checkpoint()
+    result = _result()
+
+    summary = runner.validate_resume_artifacts(
+        checkpoint,
+        result,
+        _args(),
+        model_family="llama",
+    )
+
+    assert summary.completed_layers == 2
+    assert summary.total_quantized_weights == 2 * len(LINEAR_NAMES) * 8
+    expected_state_bits = 4 * 2 + 4 * 2 * 16 + (2 + 4) * 16 + 2 * 2 * 16
+    assert summary.total_logical_bits == (
+        2 * len(LINEAR_NAMES) * expected_state_bits
+    )
+
+    missing = deepcopy(checkpoint)
+    missing["layers"].pop("0")
+    with pytest.raises(ValueError, match="contiguous"):
+        runner.validate_resume_artifacts(
+            missing,
+            result,
+            _args(),
+            model_family="llama",
+        )
+
+    mismatched_result = _result(layer_count=1)
+    with pytest.raises(ValueError, match="disagree"):
+        runner.validate_resume_artifacts(
+            checkpoint,
+            mismatched_result,
+            _args(),
+            model_family="llama",
+        )
+
+
+def test_resume_artifacts_reject_method_configuration_changes() -> None:
+    args = _args()
+    args.vector_dim = 6
+    with pytest.raises(ValueError, match="vector_dim"):
+        runner.validate_resume_artifacts(
+            _checkpoint(),
+            _result(),
+            args,
+            model_family="llama",
+        )
+
+
+def test_restore_logical_layer_copies_exact_deployable_weights() -> None:
+    modules = {
+        name: torch.nn.Linear(4, 2, bias=False) for name in LINEAR_NAMES
+    }
+    checkpoint_layer = {
+        name: _logical_state() for name in LINEAR_NAMES
+    }
+
+    runner.restore_logical_layer_weights(
+        modules,
+        checkpoint_layer,
+        torch.device("cpu"),
+    )
+
+    for name, module in modules.items():
+        expected = runner.reconstruct_logical_state(
+            checkpoint_layer[name],
+            torch.device("cpu"),
+        ).to(module.weight.dtype)
+        assert torch.equal(module.weight, expected)
+
+    missing = dict(checkpoint_layer)
+    missing.pop(LINEAR_NAMES[-1])
+    with pytest.raises(ValueError, match="Linear set"):
+        runner.restore_logical_layer_weights(
+            modules,
+            missing,
+            torch.device("cpu"),
+        )
+
+
+def test_streamed_stage_target_uses_dense_teacher_without_cache(monkeypatch) -> None:
+    hidden = torch.randn(2, 3, 4)
+    expected = hidden + 7
+    calls = []
+
+    def fake_stage_output(
+        model,
+        layer_index,
+        modules,
+        hidden_states,
+        weights,
+        objective,
+    ):
+        calls.append((layer_index, weights, objective))
+        return hidden_states + 7
+
+    monkeypatch.setattr(runner, "run_hidden_stage_output", fake_stage_output)
+    target = runner.stage_training_target_batch(
+        model=object(),
+        layer_index=3,
+        modules={},
+        hidden_batch=hidden,
+        cached_targets=torch.empty(0),
+        batch_indices=torch.tensor([0, 1]),
+        objective="attention",
+        stream_dense_targets=True,
+        device=torch.device("cpu"),
+    )
+
+    torch.testing.assert_close(target, expected.float())
+    assert calls == [(3, None, "attention")]
+    assert not target.requires_grad
+
+
+def test_cached_stage_target_does_not_recompute_teacher(monkeypatch) -> None:
+    cached = torch.arange(24, dtype=torch.bfloat16).reshape(2, 3, 4)
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("dense teacher should not be recomputed")
+
+    monkeypatch.setattr(runner, "run_hidden_stage_output", fail_if_called)
+    target = runner.stage_training_target_batch(
+        model=object(),
+        layer_index=0,
+        modules={},
+        hidden_batch=torch.empty(1, 3, 4),
+        cached_targets=cached,
+        batch_indices=torch.tensor([1]),
+        objective="block",
+        stream_dense_targets=False,
+        device=torch.device("cpu"),
+    )
+
+    torch.testing.assert_close(target, cached[1:2].float())
+
+
+def test_official_resume_launcher_reuses_checkpoint_with_low_memory_teacher() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    core = (
+        project_root
+        / "experiments/llama_qtip/run_llama3_8b_staged_tuning_local.sh"
+    ).read_text(encoding="utf-8")
+    resume = (
+        project_root
+        / "experiments/llama_qtip/"
+        "run_llama3_8b_staged_jointgroup160_official_gsq_resume_local.sh"
+    ).read_text(encoding="utf-8")
+
+    assert 'RESUME="${RESUME:-0}"' in core
+    assert 'STREAM_DENSE_TARGETS="${STREAM_DENSE_TARGETS:-0}"' in core
+    assert 'RESUME_ARGS+=(--resume)' in core
+    assert 'STREAM_DENSE_TARGET_ARGS+=(--stream-dense-targets)' in core
+    assert '"${RESUME_ARGS[@]}"' in core
+    assert '"${STREAM_DENSE_TARGET_ARGS[@]}"' in core
+    assert 'TEE_ARGS=(-a)' in core
+    assert 'tee "${TEE_ARGS[@]}" "${RESULT_DIR}/quantization.log"' in core
+    assert "export RESUME=1" in resume
+    assert "export STREAM_DENSE_TARGETS=1" in resume
+    assert (
+        "20260821_215000_llama3_8b_full_staged_jointgroup160_"
+        "officialgsq4096_128_512_seed0_gpu1"
+    ) in resume

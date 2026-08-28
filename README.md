@@ -644,3 +644,35 @@ WikiText2 perplexity is evaluated every `ppl_eval_every_n_layers` layers (defaul
   year   = {2026}
 }
 ```
+## Local Vector-GSQ d6 full pipeline and evaluation
+
+The local full-pipeline launcher quantizes every Transformer block with
+NoWag-d6, bounded same-GPU Vector-GPTQ concurrency, and joint block
+Vector-GSQ. It then reloads the logical checkpoint in fresh processes for
+WikiText2 PPL, EvalScope Native benchmarks, and the six required lm_eval
+zero-shot tasks:
+
+```bash
+PYTHON_BIN=/path/to/python \
+GPTQ_CONCURRENCY=7 \
+experiments/performance/run_vector_gsq_local_full_eval.sh \
+  /path/to/hf-model \
+  /path/to/token-cache.pt \
+  /path/to/NoWag
+```
+
+Results are stored below `experiments/results/<datetime>_vector_gsq_local_full_eval/`.
+The paper-facing Markdown report is written to the enclosing paper workspace's
+`report/` directory. `EVAL_LIMIT=N` provides an explicit evaluation smoke limit;
+leaving it unset runs the full evaluation sets.
+
+For Qwen3-32B on physical GPU 3, use the dedicated layerwise CPU-offload
+launcher. It keeps only the active block on the visible CUDA device and runs
+all seven Vector-GPTQ Linear jobs concurrently:
+
+```bash
+experiments/performance/run_qwen3_32b_vector_gsq_gpu3.sh
+```
+
+The launcher refuses to start below 70000 MiB free GPU memory. Progress is
+emitted as line-buffered JSON events in the timestamped run log.

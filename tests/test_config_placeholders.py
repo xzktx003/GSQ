@@ -71,11 +71,17 @@ wandb:
         os.environ["GSQ_CHECKPOINT_DIR"] = "/env/ckpt"
         os.environ["GSQ_LOG_DIR"] = "/env/logs"
         os.environ["GSQ_ACT_CACHE_DIR"] = "/env/act"
+        os.environ["GSQ_ACT_CACHE_MMAP_THRESHOLD_GB"] = "2.5"
+        os.environ["GSQ_DEVICE_MICROBATCH_SIZE"] = "64"
+        os.environ["GSQ_ACTIVATION_MICROBATCH_SIZE"] = "32"
         c2 = load_config(p2)
         assert c2.model.name == "/env/model"
         assert c2.training.checkpoint_dir == "/env/ckpt"
         assert c2.training.log_dir == "/env/logs"
         assert c2.training.act_cache_dir == "/env/act"
+        assert c2.training.act_cache_mmap_threshold_gb == 2.5
+        assert c2.training.device_microbatch_size == 64
+        assert c2.training.activation_microbatch_size == 32
     finally:
         os.environ.clear()
         os.environ.update(ev_test)
