@@ -13,7 +13,9 @@ from experiments.nowag_d6.calibrate_task_local_assignments import (
     fold_hard_assignments,
     prefer_sparse_projection,
     prefer_task_loss_projection,
+    partition_proposal_examples,
     project_snapshot_by_confidence,
+    select_consensus_gradient_directed_alternative,
     select_gradient_directed_alternative,
     should_evaluate_projection_path,
 )
@@ -70,6 +72,70 @@ def test_gradient_directed_proposal_chooses_best_local_alternative() -> None:
     )
     assert alternatives.tolist() == [1, 0]
     assert stats["negative_first_order_rate"] == pytest.approx(1.0)
+
+
+def test_proposal_examples_are_stratified_into_disjoint_gradient_views() -> None:
+    task_examples = [
+        {"task": task, "document_index": index}
+        for task in ("task_a", "task_b")
+        for index in range(4)
+    ]
+    text_examples = [{"row": index} for index in range(8)]
+    views = partition_proposal_examples(
+        task_examples,
+        text_examples,
+        shards=2,
+        optimization_objective="task_adapted",
+    )
+    assert len(views) == 2
+    for task_view, text_view in views:
+        assert [item["task"] for item in task_view].count("task_a") == 2
+        assert [item["task"] for item in task_view].count("task_b") == 2
+        assert len(text_view) == 4
+    assert {
+        (item["task"], item["document_index"])
+        for task_view, _text_view in views
+        for item in task_view
+    } == {
+        (item["task"], item["document_index"])
+        for item in task_examples
+    }
+    assert {
+        item["row"]
+        for _task_view, text_view in views
+        for item in text_view
+    } == set(range(8))
+
+
+def test_consensus_proposal_freezes_vectors_without_one_shared_descent_neighbor() -> None:
+    codebook = torch.tensor(
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+        dtype=torch.float32,
+    )
+    neighbor_table = torch.tensor(
+        [[0, 1, 2, 3], [1, 0, 2, 3], [2, 0, 1, 3], [3, 0, 1, 2]],
+        dtype=torch.long,
+    )
+    assignments = torch.tensor([0, 0], dtype=torch.long)
+    gradient_views = [
+        torch.tensor([[-2.0, 0.5], [-2.0, -2.0]]),
+        torch.tensor([[-1.0, 0.2], [-2.0, 1.0]]),
+        torch.tensor([[-3.0, 0.1], [1.0, -2.0]]),
+        torch.tensor([[-0.5, 0.4], [1.0, 1.0]]),
+    ]
+    alternatives, stats = select_consensus_gradient_directed_alternative(
+        assignments=assignments,
+        codebook=codebook,
+        neighbor_table=neighbor_table,
+        gradient_vector_views=gradient_views,
+        vector_scales=torch.ones(2, 2),
+        chunk_size=2,
+    )
+    assert alternatives.tolist() == [1, 0]
+    assert stats["gradient_views"] == 4
+    assert stats["aggregate_negative_first_order_rate"] == pytest.approx(1.0)
+    assert stats["strict_consensus_eligible_rate"] == pytest.approx(0.5)
+    assert stats["frozen_no_consensus"] == 1
 
 
 def test_binary_local_assignment_hard_anchor_and_switch_are_exact() -> None:
@@ -416,6 +482,23 @@ def test_scale_hard_handoff_launcher_repairs_assignments_from_frozen_scale_state
     assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-2}"' in launcher
     assert 'group_scales_changed == false' in launcher
     assert 'logical_bitrate_changed == false' in launcher
+
+
+def test_scale_consensus_launcher_uses_four_gradient_views_and_stops_at_gate() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_scale_consensus_assignment_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert "local_matched_task_group_scale" in launcher
+    assert 'PROPOSAL_GRADIENT_SHARDS=4' in launcher
+    assert 'TRAIN_GROUP_SCALES=0' in launcher
+    assert 'RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-0}"' in launcher
+    assert 'TASK_TRAIN_PER_TASK=512' in launcher
+    assert 'TASK_VALIDATION_PER_TASK=256' in launcher
+    assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-5}"' in launcher
+    assert 'best_epoch > 0' in launcher
+    assert 'assignments_changed == true' in launcher
 
 
 def test_local_assignment_launcher_exposes_layer_and_data_budget_contract() -> None:

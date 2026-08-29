@@ -72,6 +72,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=5e-3)
     parser.add_argument("--gradient-accumulation", type=int, default=4)
+    parser.add_argument(
+        "--proposal-gradient-shards",
+        type=int,
+        default=1,
+        help=(
+            "number of task-stratified, disjoint gradient views used to select "
+            "an alternative; values above one require one neighbor to descend "
+            "in every view"
+        ),
+    )
     parser.add_argument("--teacher-kl-weight", type=float, default=0.25)
     parser.add_argument("--teacher-temperature", type=float, default=1.0)
     parser.add_argument("--switch-penalty", type=float, default=1e-4)
@@ -190,6 +200,147 @@ def select_gradient_directed_alternative(
         "min_best_first_order_delta": score_min,
         "max_best_first_order_delta": score_max,
     }
+
+
+@torch.no_grad()
+def select_consensus_gradient_directed_alternative(
+    *,
+    assignments: torch.Tensor,
+    codebook: torch.Tensor,
+    neighbor_table: torch.Tensor,
+    gradient_vector_views: list[torch.Tensor],
+    vector_scales: torch.Tensor,
+    chunk_size: int,
+) -> tuple[torch.Tensor, dict[str, Any]]:
+    """Select a neighbor whose first-order delta is negative in every view.
+
+    Taking the minimum over several neighbors makes a negative score almost
+    inevitable under a single noisy aggregate gradient.  This selector uses
+    disjoint, task-stratified gradient views and minimizes the worst view only
+    among neighbors that descend in every view.  Vectors without such a
+    neighbor keep their deployed anchor ID and are therefore frozen exactly.
+    """
+    if assignments.ndim != 1:
+        raise ValueError("assignments must be flat")
+    if len(gradient_vector_views) < 2:
+        raise ValueError("consensus selection requires at least two gradient views")
+    expected_shape = (assignments.numel(), codebook.shape[1])
+    if vector_scales.shape != expected_shape:
+        raise ValueError("vector scales do not match assignments/codebook")
+    if any(view.shape != expected_shape for view in gradient_vector_views):
+        raise ValueError("gradient view geometry does not match assignments/codebook")
+    if neighbor_table.shape[0] != codebook.shape[0] or neighbor_table.shape[1] < 2:
+        raise ValueError("neighbor table has incompatible shape")
+    if chunk_size <= 0:
+        raise ValueError("chunk size must be positive")
+
+    alternatives = assignments.clone().long()
+    aggregate_negative = 0
+    consensus_eligible = 0
+    consensus_neighbor_sum = 0
+    selected_mean_sum = 0.0
+    selected_worst_sum = 0.0
+    selected_worst_min = math.inf
+    selected_worst_max = -math.inf
+    for start in range(0, assignments.numel(), chunk_size):
+        end = min(start + chunk_size, assignments.numel())
+        anchors = assignments[start:end].long()
+        candidate_ids = neighbor_table[anchors, 1:].long()
+        anchor_vectors = codebook[anchors].float()
+        candidate_delta = codebook[candidate_ids].float() - anchor_vectors[:, None, :]
+        scales = vector_scales[start:end].float()
+        view_scores = torch.stack(
+            [
+                (
+                    view[start:end].float()[:, None, :]
+                    * scales[:, None, :]
+                    * candidate_delta
+                ).sum(dim=2)
+                for view in gradient_vector_views
+            ],
+            dim=0,
+        )
+        mean_scores = view_scores.mean(dim=0)
+        aggregate_negative += int((mean_scores.min(dim=1).values < 0).sum())
+
+        eligible_neighbors = (view_scores < 0).all(dim=0)
+        eligible_counts = eligible_neighbors.sum(dim=1)
+        has_consensus = eligible_counts > 0
+        consensus_eligible += int(has_consensus.sum())
+        consensus_neighbor_sum += int(eligible_counts.sum())
+        worst_scores = view_scores.max(dim=0).values
+        robust_scores = worst_scores.masked_fill(~eligible_neighbors, math.inf)
+        selected_worst, positions = robust_scores.min(dim=1)
+        rows = torch.arange(end - start, device=assignments.device)
+        chunk_alternatives = anchors.clone()
+        chunk_alternatives[has_consensus] = candidate_ids[
+            rows[has_consensus], positions[has_consensus]
+        ]
+        alternatives[start:end] = chunk_alternatives
+        if bool(has_consensus.any()):
+            chosen_mean = mean_scores[rows[has_consensus], positions[has_consensus]]
+            chosen_worst = selected_worst[has_consensus]
+            selected_mean_sum += float(chosen_mean.sum())
+            selected_worst_sum += float(chosen_worst.sum())
+            selected_worst_min = min(selected_worst_min, float(chosen_worst.min()))
+            selected_worst_max = max(selected_worst_max, float(chosen_worst.max()))
+
+    count = max(assignments.numel(), 1)
+    selected_count = consensus_eligible
+    return alternatives, {
+        "gradient_views": len(gradient_vector_views),
+        "aggregate_negative_first_order_rate": aggregate_negative / count,
+        "strict_consensus_eligible_rate": selected_count / count,
+        "frozen_no_consensus": assignments.numel() - selected_count,
+        "mean_consensus_neighbor_count": consensus_neighbor_sum / count,
+        "mean_selected_first_order_delta": (
+            selected_mean_sum / selected_count if selected_count else None
+        ),
+        "mean_selected_worst_view_delta": (
+            selected_worst_sum / selected_count if selected_count else None
+        ),
+        "min_selected_worst_view_delta": (
+            selected_worst_min if selected_count else None
+        ),
+        "max_selected_worst_view_delta": (
+            selected_worst_max if selected_count else None
+        ),
+    }
+
+
+def partition_proposal_examples(
+    task_examples: list[dict[str, Any]],
+    text_examples: list[dict[str, torch.Tensor | int]],
+    *,
+    shards: int,
+    optimization_objective: str,
+) -> list[tuple[list[dict[str, Any]], list[dict[str, torch.Tensor | int]]]]:
+    """Create deterministic, disjoint gradient views balanced by task."""
+    if shards <= 0:
+        raise ValueError("proposal gradient shards must be positive")
+    if optimization_objective not in {"task_adapted", "text_teacher_only"}:
+        raise ValueError(f"unsupported optimization objective: {optimization_objective}")
+    if len(text_examples) < shards:
+        raise ValueError("text proposal examples must cover every gradient shard")
+
+    task_views: list[list[dict[str, Any]]] = [[] for _ in range(shards)]
+    if optimization_objective == "task_adapted":
+        by_task: dict[str, list[dict[str, Any]]] = {}
+        for example in task_examples:
+            task = str(example.get("task"))
+            by_task.setdefault(task, []).append(example)
+        if not by_task or any(len(items) < shards for items in by_task.values()):
+            raise ValueError("every task must cover every proposal gradient shard")
+        for items in by_task.values():
+            for position, example in enumerate(items):
+                task_views[position % shards].append(example)
+
+    text_views: list[list[dict[str, torch.Tensor | int]]] = [
+        [] for _ in range(shards)
+    ]
+    for position, example in enumerate(text_examples):
+        text_views[position % shards].append(example)
+    return list(zip(task_views, text_views))
 
 
 class _BinaryLocalExpectation(torch.autograd.Function):
@@ -646,6 +797,7 @@ def _validate_args(args: argparse.Namespace) -> None:
         args.audit_per_task,
         args.epochs,
         args.gradient_accumulation,
+        args.proposal_gradient_shards,
         args.local_candidates,
         args.candidate_chunk,
         args.expectation_chunk,
@@ -730,7 +882,8 @@ def _proposal_gradients(
     teacher_temperature: float,
     text_guard_weight: float,
     optimization_objective: str,
-) -> dict[tuple[int, str], torch.Tensor]:
+    gradient_shards: int,
+) -> dict[tuple[int, str], list[torch.Tensor]]:
     modules = {
         (layer, name): get_linear_modules(model, layer)[name]
         for layer in layers
@@ -740,29 +893,46 @@ def _proposal_gradients(
         parameter.requires_grad_(False)
     for module in modules.values():
         module.weight.requires_grad_(True)
-    model.zero_grad(set_to_none=True)
-    if optimization_objective == "task_adapted":
-        task_scale = 1.0 / max(len(examples), 1)
-        for example in examples:
-            _train_one_example(
-                model,
-                example,
-                device=device,
-                teacher_kl_weight=teacher_kl_weight,
-                teacher_temperature=teacher_temperature,
-                loss_scale=task_scale,
-            )
-    elif optimization_objective != "text_teacher_only":
-        raise ValueError(f"unsupported optimization objective: {optimization_objective}")
-    text_scale = text_guard_weight / max(len(text_examples), 1)
-    for example in text_examples:
-        (text_scale * _text_guard_loss(model, example, device=device)).backward()
-    gradients: dict[tuple[int, str], torch.Tensor] = {}
-    for key, module in modules.items():
-        if module.weight.grad is None or not bool(torch.isfinite(module.weight.grad).all()):
-            raise RuntimeError(f"missing/non-finite proposal gradient for {key}")
-        gradients[key] = module.weight.grad.detach().cpu().clone()
-        module.weight.grad = None
+    views = partition_proposal_examples(
+        examples,
+        text_examples,
+        shards=gradient_shards,
+        optimization_objective=optimization_objective,
+    )
+    gradients: dict[tuple[int, str], list[torch.Tensor]] = {
+        key: [] for key in modules
+    }
+    for view_index, (task_view, text_view) in enumerate(views, start=1):
+        model.zero_grad(set_to_none=True)
+        if optimization_objective == "task_adapted":
+            task_scale = 1.0 / max(len(task_view), 1)
+            for example in task_view:
+                _train_one_example(
+                    model,
+                    example,
+                    device=device,
+                    teacher_kl_weight=teacher_kl_weight,
+                    teacher_temperature=teacher_temperature,
+                    loss_scale=task_scale,
+                )
+        text_scale = text_guard_weight / max(len(text_view), 1)
+        for example in text_view:
+            (text_scale * _text_guard_loss(model, example, device=device)).backward()
+        for key, module in modules.items():
+            if module.weight.grad is None or not bool(
+                torch.isfinite(module.weight.grad).all()
+            ):
+                raise RuntimeError(
+                    f"missing/non-finite proposal gradient for {key} view {view_index}"
+                )
+            gradients[key].append(module.weight.grad.detach().cpu().clone())
+            module.weight.grad = None
+        print(
+            f"Collected proposal gradient view {view_index}/{len(views)} "
+            f"({len(task_view)} task, {len(text_view)} text examples)",
+            flush=True,
+        )
+    for module in modules.values():
         module.weight.requires_grad_(False)
     model.zero_grad(set_to_none=True)
     return gradients
@@ -801,7 +971,7 @@ def _vector_gradient_geometry(
 def _install_local_assignments(
     model: nn.Module,
     checkpoint: dict[str, Any],
-    gradients: dict[tuple[int, str], torch.Tensor],
+    gradients: dict[tuple[int, str], list[torch.Tensor]],
     *,
     layers: list[int],
     device: torch.device,
@@ -825,17 +995,37 @@ def _install_local_assignments(
             neighbors = build_codebook_neighbor_table(
                 codebook, candidates=min(local_candidates, codebook.shape[0])
             )
-            gradient_vectors, vector_scales = _vector_gradient_geometry(
-                state, gradients[(layer, name)], device=device
-            )
-            alternatives, stats = select_gradient_directed_alternative(
-                assignments=assignments,
-                codebook=codebook,
-                neighbor_table=neighbors,
-                gradient_vectors=gradient_vectors,
-                vector_scales=vector_scales,
-                chunk_size=candidate_chunk,
-            )
+            gradient_vector_views: list[torch.Tensor] = []
+            vector_scales: torch.Tensor | None = None
+            for gradient in gradients[(layer, name)]:
+                gradient_vectors, current_scales = _vector_gradient_geometry(
+                    state, gradient, device=device
+                )
+                gradient_vector_views.append(gradient_vectors)
+                if vector_scales is None:
+                    vector_scales = current_scales
+                else:
+                    del current_scales
+            assert vector_scales is not None
+            if len(gradient_vector_views) == 1:
+                alternatives, stats = select_gradient_directed_alternative(
+                    assignments=assignments,
+                    codebook=codebook,
+                    neighbor_table=neighbors,
+                    gradient_vectors=gradient_vector_views[0],
+                    vector_scales=vector_scales,
+                    chunk_size=candidate_chunk,
+                )
+                stats = {"gradient_views": 1, **stats}
+            else:
+                alternatives, stats = select_consensus_gradient_directed_alternative(
+                    assignments=assignments,
+                    codebook=codebook,
+                    neighbor_table=neighbors,
+                    gradient_vector_views=gradient_vector_views,
+                    vector_scales=vector_scales,
+                    chunk_size=candidate_chunk,
+                )
             parametrization = BinaryLocalAssignmentParametrization(
                 state=state,
                 alternative_assignments=alternatives.cpu(),
@@ -851,7 +1041,7 @@ def _install_local_assignments(
                 "vectors": int(assignments.numel()),
                 **stats,
             }
-            del codebook, assignments, neighbors, gradient_vectors, vector_scales
+            del codebook, assignments, neighbors, gradient_vector_views, vector_scales
             torch.cuda.empty_cache()
     return installed, proposal
 
@@ -1032,6 +1222,7 @@ def main() -> None:
         teacher_temperature=args.teacher_temperature,
         text_guard_weight=args.text_guard_weight,
         optimization_objective=args.optimization_objective,
+        gradient_shards=args.proposal_gradient_shards,
     )
     print("Building gradient-directed anchor-local alternatives", flush=True)
     installed, proposal = _install_local_assignments(
@@ -1460,6 +1651,8 @@ def main() -> None:
         "method": (
             "joint_group_scale_and_gradient_directed_anchor_local_binary_concrete"
             if args.train_group_scales
+            else "strict_cross_view_consensus_anchor_local_binary_concrete"
+            if args.proposal_gradient_shards > 1
             else "gradient_directed_anchor_local_binary_concrete"
         ),
         "optimization_objective": args.optimization_objective,
@@ -1470,6 +1663,7 @@ def main() -> None:
         "task_audit_offset": args.task_audit_offset,
         "best_epoch": best_epoch,
         "local_candidates": args.local_candidates,
+        "proposal_gradient_shards": args.proposal_gradient_shards,
         "bitrate_changed": False,
         "switch_rate": final_switches["rate"],
         "group_scales_trained": args.train_group_scales,
@@ -1502,10 +1696,13 @@ def main() -> None:
         "arguments": vars(args),
         "method": {
             "proposal": (
-                "geometric_topk_then_task_and_text_gradient_first_order_selection"
+                "geometric_topk_then_strict_cross_view_gradient_consensus"
+                if args.proposal_gradient_shards > 1
+                else "geometric_topk_then_task_and_text_gradient_first_order_selection"
                 if args.optimization_objective == "task_adapted"
                 else "geometric_topk_then_teacher_text_gradient_first_order_selection"
             ),
+            "proposal_gradient_shards": args.proposal_gradient_shards,
             "optimization_objective": args.optimization_objective,
             "relaxation": "anchor_local_binary_concrete",
             "trained_variables": (

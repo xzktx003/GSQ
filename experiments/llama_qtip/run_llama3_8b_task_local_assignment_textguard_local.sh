@@ -23,6 +23,7 @@ TEXT_VALIDATION_COUNT="${TEXT_VALIDATION_COUNT:-64}"
 TEXT_AUDIT_START="${TEXT_AUDIT_START:-4160}"
 TEXT_AUDIT_COUNT="${TEXT_AUDIT_COUNT:-64}"
 TEXT_SEQUENCE_LENGTH="${TEXT_SEQUENCE_LENGTH:-1024}"
+PROPOSAL_GRADIENT_SHARDS="${PROPOSAL_GRADIENT_SHARDS:-1}"
 RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-1}"
 CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-2}"
 MIN_FREE_MIB="${MIN_FREE_MIB:-70000}"
@@ -54,7 +55,8 @@ for positive_numeric_value in \
   "${TEXT_TRAIN_COUNT}" \
   "${TEXT_VALIDATION_COUNT}" \
   "${TEXT_AUDIT_COUNT}" \
-  "${TEXT_SEQUENCE_LENGTH}"; do
+  "${TEXT_SEQUENCE_LENGTH}" \
+  "${PROPOSAL_GRADIENT_SHARDS}"; do
   if [[ ! "${positive_numeric_value}" =~ ^[1-9][0-9]*$ ]]; then
     echo "Task/text counts and text sequence length must be positive integers" >&2
     exit 2
@@ -165,6 +167,7 @@ echo "calibration_started" > "${RESULT_DIR}/pipeline.status"
   --epochs 2 \
   --learning-rate 0.005 \
   --gradient-accumulation 4 \
+  --proposal-gradient-shards "${PROPOSAL_GRADIENT_SHARDS}" \
   --teacher-kl-weight 0.25 \
   --teacher-temperature 1.0 \
   --switch-penalty 0.0001 \

@@ -1,0 +1,129 @@
+{
+  "timestamp": "2026-08-30T05:45:00+08:00",
+  "experiment": "llama3_1_8b_scale_consensus_assignment_complete",
+  "status": "completed_noop",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "method": "strict_four_view_task_stratified_gradient_consensus_then_anchor_local_binary_concrete",
+  "source_checkpoint": "experiments/results/local_matched_task_group_scale/20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2/checkpoint.pt",
+  "formal_run": "experiments/results/local_scale_consensus_assignment/20260829_222233_llama3_1_8b_scale_consensus_assignment_l28_31_gpu5",
+  "interrupted_policy_migration_run": "experiments/results/local_scale_consensus_assignment/20260829_190712_llama3_1_8b_scale_consensus_assignment_l28_31_gpu5",
+  "protocol": {
+    "physical_gpu_count": 1,
+    "physical_gpu": 5,
+    "layers": [28, 29, 30, 31],
+    "linears_per_layer": 7,
+    "vector_dimension": 6,
+    "codebook_size": 4096,
+    "local_candidates_including_anchor": 8,
+    "proposal_gradient_views": 4,
+    "proposal_views_task_stratified": true,
+    "proposal_views_disjoint": true,
+    "group_size": 160,
+    "epochs": 2,
+    "learning_rate": 0.005,
+    "gradient_accumulation": 4,
+    "teacher_kl_weight": 0.25,
+    "switch_penalty": 0.0001,
+    "maximum_switch_rate": 0.05,
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 31,
+    "task_audit_offset": 1088,
+    "task_audit_status": "baseline_previously_read_but_never_exposed_to_a_changed_candidate",
+    "tasks_for_adaptation": ["arc_challenge", "arc_easy", "hellaswag", "piqa", "winogrande"],
+    "text_train_rows": [0, 4095],
+    "text_validation_rows": [4736, 4863],
+    "text_audit_rows": [5504, 5567],
+    "text_sequence_length": 4096,
+    "formal_ppl_sequence_length": 2048,
+    "formal_accuracy_tasks": ["arc_challenge", "arc_easy", "hellaswag", "lambada_openai", "piqa", "winogrande"],
+    "seed_sweep": false,
+    "hyperparameter_sweep": false
+  },
+  "source_scale_validation": {
+    "macro_accuracy": 0.76328125,
+    "balanced_loss": 0.6796913525359152,
+    "text_guard_cross_entropy": 2.4414159459993243
+  },
+  "proposal": {
+    "vectors": 145465344,
+    "weighted_aggregate_negative_first_order_rate": 0.9819725239848194,
+    "weighted_strict_consensus_eligible_rate": 0.48710067327101636,
+    "eligible_vectors": 70856267,
+    "frozen_without_consensus": 74609077,
+    "per_linear_consensus_rate_min": 0.3747454932284041,
+    "per_linear_consensus_rate_max": 0.7491292436859444,
+    "weighted_mean_selected_first_order_delta": -3.1714941371757655e-7,
+    "weighted_mean_selected_worst_view_delta": -1.8309067051009272e-7,
+    "candidate_pool_ratio_vs_aggregate_negative": 0.496043,
+    "interpretation": "cross_view_sign_conflict_explains_about_half_of_the_single_aggregate_gradient_permissiveness_but_not_the_remaining_hard_set_failure"
+  },
+  "hard_training_endpoints": [
+    {"epoch": 1, "switches": 8123162, "switch_rate": 0.05584259299589599, "macro_accuracy": 0.6859375, "balanced_loss": 0.8627763631114476},
+    {"epoch": 2, "switches": 11783697, "switch_rate": 0.08100690292252703, "macro_accuracy": 0.7390625, "balanced_loss": 0.7279514740395371}
+  ],
+  "hard_projection_validation": [
+    {"epoch": 1, "fraction": 0.125, "switches": 1015396, "switch_rate": 0.006980329280354226, "macro_accuracy": 0.65625, "balanced_loss": 0.9023808110177747, "eligible": false},
+    {"epoch": 1, "fraction": 0.25, "switches": 2030791, "switch_rate": 0.013960651686218815, "macro_accuracy": 0.6765625, "balanced_loss": 0.9047480473009941, "eligible": false},
+    {"epoch": 1, "fraction": 0.5, "switches": 4061581, "switch_rate": 0.027921296497947994, "macro_accuracy": 0.69609375, "balanced_loss": 0.8216499616168533, "eligible": false},
+    {"epoch": 1, "fraction": 1.0, "switches": 8123162, "switch_rate": 0.05584259299589599, "macro_accuracy": 0.6859375, "balanced_loss": 0.8627763631114476, "eligible": false},
+    {"epoch": 2, "fraction": 0.125, "switches": 1472963, "switch_rate": 0.010125868880494313, "macro_accuracy": 0.64296875, "balanced_loss": 0.930972514666362, "eligible": false},
+    {"epoch": 2, "fraction": 0.25, "switches": 2945925, "switch_rate": 0.020251730886498988, "macro_accuracy": 0.6640625, "balanced_loss": 0.9183919226408911, "eligible": false},
+    {"epoch": 2, "fraction": 0.5, "switches": 5891849, "switch_rate": 0.04050345489850833, "macro_accuracy": 0.71328125, "balanced_loss": 0.7752695645198084, "eligible": false},
+    {"epoch": 2, "fraction": 1.0, "switches": 11783697, "switch_rate": 0.08100690292252703, "macro_accuracy": 0.7390625, "balanced_loss": 0.7279514740395371, "eligible": false}
+  ],
+  "selection": {
+    "best_epoch": 0,
+    "selected_switches": 0,
+    "selected_switch_rate": 0.0,
+    "audit_gate_passed": false,
+    "reason": "all_eight_nonzero_hard_projections_failed_the_source_scale_validation_gate",
+    "best_changed_endpoint_macro_drop_pp": 2.421875,
+    "best_changed_endpoint_relative_loss_increase": 0.071003,
+    "best_within_rate_gate_macro_drop_pp": 5.0,
+    "best_within_rate_gate_relative_loss_increase": 0.14062,
+    "audit_interpretation": "no_nonzero_candidate_reached_audit;_baseline_and_final_noop_are_identical"
+  },
+  "baseline_and_final_audit": {
+    "macro_accuracy": 0.7483870967741936,
+    "balanced_loss": 0.7317655498353435,
+    "text_guard_cross_entropy": 2.440649462863803
+  },
+  "formal_endpoint_reused_from_logically_identical_scale_source": {
+    "new_formal_evaluation_executed": false,
+    "reason": "the_preregistered_gate_rejected_every_changed_candidate_and_the_final_deployment_tensors_are_exactly_the_source_state",
+    "wikiText2_ppl": 10.944756507873535,
+    "logical_effective_bpp": 2.1207557091346154,
+    "arc_challenge": 0.537542662116041,
+    "arc_easy": 0.7857744107744108,
+    "hellaswag": 0.7754431388169687,
+    "lambada_openai": 0.6759169415874248,
+    "piqa": 0.795429815016322,
+    "winogrande": 0.7332280978689818,
+    "macro_six": 0.7172225110300249,
+    "macro_common_five": 0.7254836249185448
+  },
+  "state_contract": {
+    "assignments_changed": false,
+    "group_scales_changed": false,
+    "codebooks_changed": false,
+    "normalizers_changed": false,
+    "logical_bitrate_changed": false,
+    "untouched_states_exact": true,
+    "fixed_metadata_exact": true,
+    "fresh_reconstruction_max_abs": 0.0
+  },
+  "cost": {
+    "calibration_seconds": 24078.20014190674,
+    "calibration_hours": 6.68839,
+    "calibration_peak_memory_bytes": 34149809664,
+    "calibration_peak_memory_gib": 31.8045
+  },
+  "integrity": {
+    "source_checkpoint_sha256": "2f5970ece14d4f23295cac7993fb8de2273d9241d51b289717725fdaf1db3c2e",
+    "text_cache_sha256": "ee8acec64b7daa9584cf72a6f1a32b31adc3abdf7bc9d4e29c0d8006a3a50dcb",
+    "raw_summary_sha256": "15762e01f18d459b65681dc8c618a448eff04543ee7ec681ca69f1830bacc201",
+    "output_checkpoint_sha256": "e8d91749bdf6f3bc2d6c4de0c49d201dc57bcec21cf606c6f09503e5802c8b68"
+  },
+  "conclusion": "Strict four-view consensus removes roughly half of the aggregate-gradient candidate permissiveness and improves the best changed hard endpoint relative to V10, but all eight deployment projections still fail the frozen-scale source. Gradient sign consistency is therefore informative but insufficient; the remaining method question is finite-step curvature and set interaction, not further assignment hyperparameter tuning."
+}
