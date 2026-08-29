@@ -7,6 +7,7 @@ import torch
 from experiments.llama_qtip.build_matched_llama_assignment_cache import (
     combine_fineweb_and_guard_tokens,
     verify_cache_token_domain,
+    verify_prefix_extension,
     verify_raw_tokenizer_equivalence,
 )
 
@@ -121,6 +122,23 @@ def test_combined_cache_rejects_wrong_guard_shape_or_dtype() -> None:
             target_model="model",
             guard_dataset="guard",
         )
+
+
+def test_prefix_extension_requires_bit_exact_existing_rows() -> None:
+    prefix = {
+        "input_ids": torch.tensor([[1, 2], [3, 4]], dtype=torch.int64),
+    }
+    extended = {
+        "input_ids": torch.tensor([[1, 2], [3, 4], [5, 6]], dtype=torch.int64),
+    }
+    assert verify_prefix_extension(prefix, extended) == 2
+    with pytest.raises(ValueError, match="bit-exact"):
+        verify_prefix_extension(
+            prefix,
+            {"input_ids": torch.tensor([[1, 2], [3, 9], [5, 6]])},
+        )
+    with pytest.raises(ValueError, match="strictly extend"):
+        verify_prefix_extension(prefix, prefix)
 
 
 def test_cache_domain_accepts_regular_tokens_and_shared_bos_only() -> None:

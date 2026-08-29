@@ -122,6 +122,26 @@ def combine_fineweb_and_guard_tokens(
     }
 
 
+def verify_prefix_extension(
+    prefix_payload: dict[str, Any], extended_payload: dict[str, Any]
+) -> int:
+    """Require every previously exposed cache row to remain bit-exact."""
+    prefix = prefix_payload.get("input_ids")
+    extended = extended_payload.get("input_ids")
+    if not isinstance(prefix, torch.Tensor) or prefix.ndim != 2:
+        raise ValueError("prefix cache must contain rank-two input_ids")
+    if not isinstance(extended, torch.Tensor) or extended.ndim != 2:
+        raise ValueError("extended cache must contain rank-two input_ids")
+    if prefix.dtype != extended.dtype or int(prefix.shape[1]) != int(extended.shape[1]):
+        raise ValueError("extended cache must preserve prefix dtype and sequence length")
+    prefix_rows = int(prefix.shape[0])
+    if int(extended.shape[0]) <= prefix_rows:
+        raise ValueError("extended cache must strictly extend the prefix cache")
+    if not torch.equal(prefix, extended[:prefix_rows]):
+        raise ValueError("extended cache prefix is not bit-exact")
+    return prefix_rows
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reference-model", required=True)
@@ -131,6 +151,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--guard-sequences", type=int, default=640)
     parser.add_argument("--sequence-length", type=int, default=4096)
     parser.add_argument("--guard-seed", type=int, default=20260825)
+    parser.add_argument("--expected-prefix-cache")
     return parser.parse_args()
 
 
@@ -187,6 +208,11 @@ def main() -> None:
         target_model=str(Path(args.target_model).resolve()),
         guard_dataset="local-c4-validation",
     )
+    if args.expected_prefix_cache is not None:
+        prefix_payload = torch.load(
+            args.expected_prefix_cache, map_location="cpu", weights_only=True
+        )
+        verify_prefix_extension(prefix_payload, payload)
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():

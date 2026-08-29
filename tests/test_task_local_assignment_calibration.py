@@ -15,6 +15,7 @@ from experiments.nowag_d6.calibrate_task_local_assignments import (
     prefer_task_loss_projection,
     project_snapshot_by_confidence,
     select_gradient_directed_alternative,
+    should_evaluate_projection_path,
 )
 
 
@@ -249,6 +250,14 @@ def test_confidence_projection_counts_form_fixed_logarithmic_path() -> None:
     assert build_confidence_projection_counts(0, stages=4) == []
 
 
+def test_projection_path_is_not_rejected_by_a_bad_dense_endpoint() -> None:
+    # Full can violate validation and rate guards while a prefix remains valid.
+    assert should_evaluate_projection_path(full_switches=11_090_515)
+    assert not should_evaluate_projection_path(full_switches=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        should_evaluate_projection_path(full_switches=-1)
+
+
 def test_confidence_projection_is_global_exact_and_nested() -> None:
     snapshot = {
         (0, "a"): torch.tensor([0.2, -0.4, 0.9]),
@@ -380,6 +389,33 @@ def test_text_teacher_only_launcher_reuses_matched_anchor_without_task_selection
     assert "TEXT_AUDIT_START=4864" in launcher
     assert "RUN_FORMAL_EVAL=1" in launcher
     assert "CUDA_PHYSICAL_DEVICE" in launcher
+
+
+def test_scale_hard_handoff_launcher_repairs_assignments_from_frozen_scale_state() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_scale_hard_assignment_repair_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert "local_matched_task_group_scale" in launcher
+    assert "20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2" in launcher
+    assert 'TRAIN_GROUP_SCALES=0' in launcher
+    assert 'TASK_TRAIN_PER_TASK=512' in launcher
+    assert 'TASK_VALIDATION_PER_TASK=256' in launcher
+    assert 'TASK_AUDIT_PER_TASK=31' in launcher
+    assert 'TASK_AUDIT_OFFSET=1088' in launcher
+    assert "llama3_1_8b_fineweb4736_c4guard768_5504x4096.pt" in launcher
+    assert 'TEXT_TRAIN_START=0' in launcher
+    assert 'TEXT_TRAIN_COUNT=4096' in launcher
+    assert 'TEXT_VALIDATION_START=4736' in launcher
+    assert 'TEXT_VALIDATION_COUNT=128' in launcher
+    assert 'TEXT_AUDIT_START=5440' in launcher
+    assert 'TEXT_AUDIT_COUNT=64' in launcher
+    assert 'TEXT_SEQUENCE_LENGTH=4096' in launcher
+    assert 'RUN_FORMAL_EVAL=1' in launcher
+    assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-2}"' in launcher
+    assert 'group_scales_changed == false' in launcher
+    assert 'logical_bitrate_changed == false' in launcher
 
 
 def test_local_assignment_launcher_exposes_layer_and_data_budget_contract() -> None:

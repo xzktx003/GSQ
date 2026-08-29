@@ -1,0 +1,110 @@
+{
+  "timestamp": "2026-08-29T18:45:00+08:00",
+  "experiment": "llama3_1_8b_scale_hard_assignment_repair_complete",
+  "status": "completed_noop",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "method": "freeze_audited_fp16_group_scales_then_recompute_anchor_local_8way_assignment_alternatives",
+  "source_checkpoint": "experiments/results/local_matched_task_group_scale/20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2/checkpoint.pt",
+  "formal_run": "experiments/results/local_scale_hard_assignment_repair/20260829_103928_llama3_1_8b_scale_hard_assignment_repair_projection_l28_31_gpu5",
+  "diagnostic_run": "experiments/results/local_scale_hard_assignment_repair/20260829_043304_llama3_1_8b_scale_hard_assignment_repair_l28_31_gpu7",
+  "protocol": {
+    "physical_gpu_count": 1,
+    "formal_run_physical_gpu": 5,
+    "layers": [28, 29, 30, 31],
+    "linears_per_layer": 7,
+    "vector_dimension": 6,
+    "codebook_size": 4096,
+    "local_candidates": 8,
+    "group_size": 160,
+    "epochs": 2,
+    "learning_rate": 0.005,
+    "gradient_accumulation": 4,
+    "teacher_kl_weight": 0.25,
+    "switch_penalty": 0.0001,
+    "maximum_switch_rate": 0.05,
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 31,
+    "task_audit_offset": 1088,
+    "tasks_for_adaptation": ["arc_challenge", "arc_easy", "hellaswag", "piqa", "winogrande"],
+    "text_train_rows": [0, 4095],
+    "text_validation_rows": [4736, 4863],
+    "text_audit_rows": [5440, 5503],
+    "text_sequence_length": 4096,
+    "formal_ppl_sequence_length": 2048,
+    "formal_accuracy_tasks": ["arc_challenge", "arc_easy", "hellaswag", "lambada_openai", "piqa", "winogrande"],
+    "seed_sweep": false,
+    "hyperparameter_sweep": false
+  },
+  "source_scale_validation": {
+    "macro_accuracy": 0.76328125,
+    "balanced_loss": 0.6796913525359152,
+    "text_guard_cross_entropy": 2.4414159459993243
+  },
+  "first_order_proposal": {
+    "vectors": 145465344,
+    "weighted_negative_first_order_rate": 0.9819649826696866,
+    "weighted_mean_best_first_order_delta": -2.0136350014428088e-07,
+    "per_linear_negative_rate_min": 0.9747816675054904,
+    "per_linear_negative_rate_max": 0.9832829800741215
+  },
+  "hard_projection_validation": [
+    {"epoch": 1, "fraction": 0.125, "switches": 1401612, "switch_rate": 0.009635367170341275, "macro_accuracy": 0.6765625, "balanced_loss": 0.8661400475715337, "eligible": false},
+    {"epoch": 1, "fraction": 0.25, "switches": 2803224, "switch_rate": 0.01927073434068255, "macro_accuracy": 0.68046875, "balanced_loss": 0.8359933185952201, "eligible": false},
+    {"epoch": 1, "fraction": 0.5, "switches": 5606448, "switch_rate": 0.0385414686813651, "macro_accuracy": 0.70859375, "balanced_loss": 0.7900869610827315, "eligible": false},
+    {"epoch": 1, "fraction": 1.0, "switches": 11212895, "switch_rate": 0.07708293048824055, "macro_accuracy": 0.67109375, "balanced_loss": 0.9100727261811243, "eligible": false},
+    {"epoch": 2, "fraction": 0.125, "switches": 2575920, "switch_rate": 0.017708135348031763, "macro_accuracy": 0.68125, "balanced_loss": 0.8409802057017395, "eligible": false},
+    {"epoch": 2, "fraction": 0.25, "switches": 5151840, "switch_rate": 0.035416270696063526, "macro_accuracy": 0.68671875, "balanced_loss": 0.8295115662700937, "eligible": false},
+    {"epoch": 2, "fraction": 0.5, "switches": 10303679, "switch_rate": 0.07083253451763741, "macro_accuracy": 0.7140625, "balanced_loss": 0.77829092071986, "eligible": false},
+    {"epoch": 2, "fraction": 1.0, "switches": 20607358, "switch_rate": 0.14166506903527482, "macro_accuracy": 0.71640625, "balanced_loss": 0.7362331002703911, "eligible": false}
+  ],
+  "selection": {
+    "best_epoch": 0,
+    "selected_switches": 0,
+    "selected_switch_rate": 0.0,
+    "reason": "all_nonzero_hard_projections_failed_the_source_scale_task_gate",
+    "audit_interpretation": "no_nonzero_candidate_reached_audit; baseline_and_final_noop_are_identical",
+    "baseline_audit_macro_accuracy": 0.7483870967741936,
+    "baseline_audit_balanced_loss": 0.7317655498353435,
+    "baseline_audit_text_cross_entropy": 2.427897345274687
+  },
+  "formal_endpoint": {
+    "wikiText2_ppl": 10.944756507873535,
+    "logical_effective_bpp": 2.1207557091346154,
+    "arc_challenge": 0.537542662116041,
+    "arc_easy": 0.7857744107744108,
+    "hellaswag": 0.7754431388169687,
+    "lambada_openai": 0.6759169415874248,
+    "piqa": 0.795429815016322,
+    "winogrande": 0.7332280978689818,
+    "macro_six": 0.7172225110300249,
+    "macro_common_five": 0.7254836249185448
+  },
+  "state_contract": {
+    "assignments_changed": false,
+    "group_scales_changed": false,
+    "codebooks_changed": false,
+    "normalizers_changed": false,
+    "logical_bitrate_changed": false,
+    "untouched_states_exact": true,
+    "fixed_metadata_exact": true,
+    "fresh_reconstruction_max_abs": 0.0
+  },
+  "cost": {
+    "calibration_seconds": 23957.274125099182,
+    "calibration_hours": 6.654798368083106,
+    "calibration_peak_memory_bytes": 34149809664,
+    "ppl_seconds": 55.47700119018555,
+    "ppl_peak_memory_bytes": 17996976128,
+    "lm_eval_seconds": 1587.2171816825867,
+    "lm_eval_peak_memory_bytes": 17083712512
+  },
+  "diagnostic_gate_bug": {
+    "run_completed": true,
+    "calibration_seconds": 17755.24425625801,
+    "problem": "the_original_selector_only_evaluated_nested_sparse_projections_when_the_full_endpoint_already_passed_the_source_gate",
+    "repair": "enumerate_every_nonempty_nested_hard_projection_and_gate_each_deployed_state_independently",
+    "formal_endpoint_was_exact_scale_only": true
+  },
+  "conclusion": "Hard checkpoint handoff prevents the destructive simultaneous soft compensation observed in V9, but the current first-order 8-way assignment repair does not stack on the audited scale endpoint. Assignment remains an independent Pareto branch, not a compositional main module. The next method question is scale-conditioned curvature or cross-batch gradient-consensus proposal quality, not a learning-rate, group-size, projection-ratio, or seed sweep."
+}

@@ -518,6 +518,19 @@ def build_confidence_projection_counts(
     return sorted(set(min(full_switches, count) for count in counts))
 
 
+def should_evaluate_projection_path(*, full_switches: int) -> bool:
+    """Inspect sparse prefixes even when the dense hard endpoint is poor.
+
+    Confidence projection is explicitly a non-monotone deployment path. A
+    dense endpoint therefore cannot soundly admit or reject its sparse
+    prefixes; validation, text, and rate guards are applied separately to
+    every projected state below.
+    """
+    if full_switches < 0:
+        raise ValueError("full switch count must be non-negative")
+    return full_switches > 0
+
+
 def project_snapshot_by_confidence(
     snapshot: dict[tuple[int, str], torch.Tensor], *, max_switches: int
 ) -> dict[tuple[int, str], torch.Tensor]:
@@ -1192,9 +1205,11 @@ def main() -> None:
             # text-only selector below remains the acceptance criterion.
             projection_source_eligible = True
         switches = _switch_statistics(installed)
-        candidate_for_projection = (
-            projection_source_eligible
-            and switches["rate"] <= args.max_switch_rate
+        # A bad or over-budget dense state can still contain a useful sparse
+        # confidence prefix. Every projected state receives its own validation,
+        # text, and rate gate, so the full state must not reject the path.
+        candidate_for_projection = should_evaluate_projection_path(
+            full_switches=int(switches["switched"])
         )
         record = {
             "epoch": epoch,
