@@ -883,7 +883,11 @@ def _proposal_gradients(
     text_guard_weight: float,
     optimization_objective: str,
     gradient_shards: int,
-) -> dict[tuple[int, str], list[torch.Tensor]]:
+    capture_activation_second_moment: bool = False,
+) -> tuple[
+    dict[tuple[int, str], list[torch.Tensor]],
+    dict[tuple[int, str], torch.Tensor] | None,
+]:
     modules = {
         (layer, name): get_linear_modules(model, layer)[name]
         for layer in layers
@@ -902,40 +906,93 @@ def _proposal_gradients(
     gradients: dict[tuple[int, str], list[torch.Tensor]] = {
         key: [] for key in modules
     }
-    for view_index, (task_view, text_view) in enumerate(views, start=1):
-        model.zero_grad(set_to_none=True)
-        if optimization_objective == "task_adapted":
-            task_scale = 1.0 / max(len(task_view), 1)
-            for example in task_view:
-                _train_one_example(
-                    model,
-                    example,
-                    device=device,
-                    teacher_kl_weight=teacher_kl_weight,
-                    teacher_temperature=teacher_temperature,
-                    loss_scale=task_scale,
-                )
-        text_scale = text_guard_weight / max(len(text_view), 1)
-        for example in text_view:
-            (text_scale * _text_guard_loss(model, example, device=device)).backward()
-        for key, module in modules.items():
-            if module.weight.grad is None or not bool(
-                torch.isfinite(module.weight.grad).all()
-            ):
-                raise RuntimeError(
-                    f"missing/non-finite proposal gradient for {key} view {view_index}"
-                )
-            gradients[key].append(module.weight.grad.detach().cpu().clone())
-            module.weight.grad = None
-        print(
-            f"Collected proposal gradient view {view_index}/{len(views)} "
-            f"({len(task_view)} task, {len(text_view)} text examples)",
-            flush=True,
-        )
+    activation_sums = (
+        {
+            key: torch.zeros(
+                module.in_features, device=device, dtype=torch.float32
+            )
+            for key, module in modules.items()
+        }
+        if capture_activation_second_moment
+        else None
+    )
+    activation_counts = (
+        {key: 0 for key in modules} if capture_activation_second_moment else None
+    )
+    handles: list[Any] = []
+    if capture_activation_second_moment:
+        assert activation_sums is not None and activation_counts is not None
+
+        def capture_input_on_backward(key: tuple[int, str]):
+            def hook(
+                _module: nn.Module,
+                inputs: tuple[torch.Tensor, ...],
+                output: torch.Tensor,
+            ) -> None:
+                if not torch.is_grad_enabled() or not output.requires_grad:
+                    return
+                captured = inputs[0].detach()
+
+                def accumulate(_output_gradient: torch.Tensor) -> None:
+                    flattened = captured.reshape(-1, captured.shape[-1]).float()
+                    activation_sums[key].add_(flattened.square().sum(dim=0))
+                    activation_counts[key] += int(flattened.shape[0])
+
+                output.register_hook(accumulate)
+
+            return hook
+
+        handles = [
+            module.register_forward_hook(capture_input_on_backward(key))
+            for key, module in modules.items()
+        ]
+    try:
+        for view_index, (task_view, text_view) in enumerate(views, start=1):
+            model.zero_grad(set_to_none=True)
+            if optimization_objective == "task_adapted":
+                task_scale = 1.0 / max(len(task_view), 1)
+                for example in task_view:
+                    _train_one_example(
+                        model,
+                        example,
+                        device=device,
+                        teacher_kl_weight=teacher_kl_weight,
+                        teacher_temperature=teacher_temperature,
+                        loss_scale=task_scale,
+                    )
+            text_scale = text_guard_weight / max(len(text_view), 1)
+            for example in text_view:
+                (text_scale * _text_guard_loss(model, example, device=device)).backward()
+            for key, module in modules.items():
+                if module.weight.grad is None or not bool(
+                    torch.isfinite(module.weight.grad).all()
+                ):
+                    raise RuntimeError(
+                        f"missing/non-finite proposal gradient for {key} view {view_index}"
+                    )
+                gradients[key].append(module.weight.grad.detach().cpu().clone())
+                module.weight.grad = None
+            print(
+                f"Collected proposal gradient view {view_index}/{len(views)} "
+                f"({len(task_view)} task, {len(text_view)} text examples)",
+                flush=True,
+            )
+    finally:
+        for handle in handles:
+            handle.remove()
     for module in modules.values():
         module.weight.requires_grad_(False)
     model.zero_grad(set_to_none=True)
-    return gradients
+    activation_second_moment: dict[tuple[int, str], torch.Tensor] | None = None
+    if capture_activation_second_moment:
+        assert activation_sums is not None and activation_counts is not None
+        if any(count <= 0 for count in activation_counts.values()):
+            raise RuntimeError("activation curvature collector observed no backward inputs")
+        activation_second_moment = {
+            key: (values / activation_counts[key]).detach().cpu()
+            for key, values in activation_sums.items()
+        }
+    return gradients, activation_second_moment
 
 
 def _vector_gradient_geometry(
@@ -1212,7 +1269,7 @@ def main() -> None:
         f"Collecting {args.optimization_objective} assignment proposal gradients",
         flush=True,
     )
-    gradients = _proposal_gradients(
+    gradients, _activation_second_moment = _proposal_gradients(
         model,
         examples["train"],
         text_examples["train"],

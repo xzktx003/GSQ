@@ -19,6 +19,12 @@ from experiments.nowag_d6.calibrate_task_local_assignments import (
     select_gradient_directed_alternative,
     should_evaluate_projection_path,
 )
+from experiments.nowag_d6.probe_scale_conditioned_assignment_curvature import (
+    RankedCandidates,
+    SparseAssignmentApplicator,
+    curvature_predictor_gate,
+    rank_scale_conditioned_candidates,
+)
 
 
 def _state() -> dict[str, torch.Tensor]:
@@ -136,6 +142,163 @@ def test_consensus_proposal_freezes_vectors_without_one_shared_descent_neighbor(
     assert stats["aggregate_negative_first_order_rate"] == pytest.approx(1.0)
     assert stats["strict_consensus_eligible_rate"] == pytest.approx(0.5)
     assert stats["frozen_no_consensus"] == 1
+
+
+def test_scale_conditioned_curvature_changes_ranking_at_matched_candidates() -> None:
+    codebook = torch.tensor(
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+        dtype=torch.float32,
+    )
+    neighbors = torch.tensor(
+        [[0, 1, 2, 3], [1, 0, 2, 3], [2, 0, 1, 3], [3, 0, 1, 2]],
+        dtype=torch.long,
+    )
+    rankings = rank_scale_conditioned_candidates(
+        assignments=torch.tensor([0, 0]),
+        codebook=codebook,
+        neighbor_table=neighbors,
+        gradient_vector_views=[
+            torch.tensor([[-2.0, 0.2], [-1.0, 0.2]]),
+            torch.tensor([[-2.0, 0.1], [-1.0, 0.1]]),
+        ],
+        vector_scales=torch.ones(2, 2),
+        activation_second_moment=torch.tensor([100.0, 100.0, 1.0, 1.0]),
+        rows=1,
+        columns=4,
+        chunk_size=1,
+        retain=1,
+    )
+    assert rankings["aggregate_first_order"].vector_indices.tolist() == [0]
+    assert rankings["strict_consensus"].vector_indices.tolist() == [0]
+    assert rankings["curvature_normalized"].vector_indices.tolist() == [1]
+    assert rankings["curvature_normalized"].alternative_ids.tolist() == [1]
+    assert rankings["curvature_normalized"].eligible_count == 2
+
+
+def test_curvature_predictor_gate_requires_matched_wins_and_mean_gain() -> None:
+    budgets = [1, 2, 3, 4]
+    losses = {
+        "aggregate_first_order": [1.00, 1.02, 1.04, 1.06],
+        "strict_consensus": [0.99, 1.01, 1.03, 1.05],
+        "curvature_normalized": [0.98, 1.00, 1.02, 1.06],
+    }
+    evaluations = [
+        {
+            "method": method,
+            "budget_per_linear": budget,
+            "validation": {"balanced_loss": loss},
+        }
+        for method, method_losses in losses.items()
+        for budget, loss in zip(budgets, method_losses)
+    ]
+    gate = curvature_predictor_gate(
+        evaluations, budgets=budgets, min_wins=3, tolerance=1e-7
+    )
+    assert gate["passed"]
+    assert gate["controls"]["aggregate_first_order"]["wins"] == 3
+    assert gate["controls"]["strict_consensus"]["wins"] == 3
+
+    evaluations[-1]["validation"]["balanced_loss"] = 1.20
+    assert not curvature_predictor_gate(
+        evaluations, budgets=budgets, min_wins=3, tolerance=1e-7
+    )["passed"]
+
+
+def test_sparse_assignment_applicator_restores_exact_source_weight(monkeypatch) -> None:
+    import experiments.nowag_d6.probe_scale_conditioned_assignment_curvature as probe
+
+    linear = torch.nn.Linear(4, 1, bias=False)
+    state = _state()
+    with torch.no_grad():
+        linear.weight.copy_(torch.tensor([[0.0, 0.0, 0.0, 5.5]]))
+    source = linear.weight.detach().clone()
+    model = torch.nn.Module()
+    model.linear = linear
+    monkeypatch.setattr(
+        probe, "get_linear_modules", lambda _model, _layer: {"q_proj": linear}
+    )
+    applicator = SparseAssignmentApplicator(
+        model,
+        {"layers": {"0": {"q_proj": state}}},
+        layers=[0],
+        device=torch.device("cpu"),
+    )
+    selection = RankedCandidates(
+        vector_indices=torch.tensor([0]),
+        alternative_ids=torch.tensor([1], dtype=torch.int32),
+        rank_scores=torch.tensor([-1.0]),
+        mean_first_order=torch.tensor([-1.0]),
+        worst_view_first_order=torch.tensor([-0.5]),
+        curvature_cost=torch.tensor([2.0]),
+        eligible_count=1,
+    )
+    applicator.apply({(0, "q_proj"): selection})
+    assert torch.equal(linear.weight, torch.tensor([[3.0, 0.0, 0.0, 5.5]]))
+    applicator.restore()
+    assert torch.equal(linear.weight, source)
+
+
+def test_proposal_gradient_collector_reuses_backward_inputs_for_curvature(
+    monkeypatch,
+) -> None:
+    import experiments.nowag_d6.calibrate_task_local_assignments as calibration
+
+    class TinyModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.linear = torch.nn.Linear(2, 1, bias=False)
+
+    model = TinyModel()
+    monkeypatch.setattr(calibration, "LINEAR_NAMES", ("q_proj",))
+    monkeypatch.setattr(
+        calibration,
+        "get_linear_modules",
+        lambda _model, _layer: {"q_proj": model.linear},
+    )
+
+    def train_one(
+        local_model,
+        example,
+        *,
+        device,
+        teacher_kl_weight,
+        teacher_temperature,
+        loss_scale,
+    ):
+        del device, teacher_kl_weight, teacher_temperature
+        (local_model.linear(example["x"]).sum() * loss_scale).backward()
+        return {"combined_loss": 0.0}
+
+    def text_loss(local_model, example, *, device):
+        del device
+        return local_model.linear(example["x"]).sum()
+
+    monkeypatch.setattr(calibration, "_train_one_example", train_one)
+    monkeypatch.setattr(calibration, "_text_guard_loss", text_loss)
+    task_examples = [
+        {"task": "task_a", "x": torch.tensor([[1.0, 2.0]])},
+        {"task": "task_a", "x": torch.tensor([[3.0, 4.0]])},
+    ]
+    text_examples = [
+        {"row": 0, "x": torch.tensor([[5.0, 6.0]])},
+        {"row": 1, "x": torch.tensor([[7.0, 8.0]])},
+    ]
+    gradients, moments = calibration._proposal_gradients(
+        model,
+        task_examples,
+        text_examples,
+        layers=[0],
+        device=torch.device("cpu"),
+        teacher_kl_weight=0.25,
+        teacher_temperature=1.0,
+        text_guard_weight=1.0,
+        optimization_objective="task_adapted",
+        gradient_shards=2,
+        capture_activation_second_moment=True,
+    )
+    assert len(gradients[(0, "q_proj")]) == 2
+    assert moments is not None
+    assert torch.allclose(moments[(0, "q_proj")], torch.tensor([21.0, 30.0]))
 
 
 def test_binary_local_assignment_hard_anchor_and_switch_are_exact() -> None:
@@ -499,6 +662,30 @@ def test_scale_consensus_launcher_uses_four_gradient_views_and_stops_at_gate() -
     assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-5}"' in launcher
     assert 'best_epoch > 0' in launcher
     assert 'assignments_changed == true' in launcher
+
+
+def test_scale_curvature_probe_is_full_protocol_single_gpu_and_pretraining_gated() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_scale_curvature_probe_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-5}"' in launcher
+    assert "probe_scale_conditioned_assignment_curvature" in launcher
+    assert "CURVATURE_BUDGETS=(128 512 2048 8192)" in launcher
+    assert "--proposal-gradient-shards 4" in launcher
+    assert "--train-per-task 512" in launcher
+    assert "--validation-per-task 256" in launcher
+    assert "--audit-per-task 31" in launcher
+    assert "mapfile -t TEXT_TRAIN_ROWS < <(seq 0 4095)" in launcher
+    assert "mapfile -t TEXT_VALIDATION_ROWS < <(seq 4736 4863)" in launcher
+    assert "mapfile -t TEXT_AUDIT_ROWS < <(seq 5504 5567)" in launcher
+    assert "--text-sequence-length 4096" in launcher
+    assert "(.evaluations | length) == 12" in launcher
+    assert "curvature_predictor_rejected" in launcher
+    assert "curvature_predictor_passed_training_required" in launcher
+    assert "evaluate_vector_checkpoint" in launcher
+    assert "evaluate_logical_checkpoint_lm_eval" in launcher
 
 
 def test_local_assignment_launcher_exposes_layer_and_data_budget_contract() -> None:

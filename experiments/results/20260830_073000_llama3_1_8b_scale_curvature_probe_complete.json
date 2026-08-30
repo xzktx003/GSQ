@@ -1,0 +1,100 @@
+{
+  "experiment": "scale_conditioned_assignment_curvature_predictor_probe",
+  "timestamp": "2026-08-30T07:30:00+08:00",
+  "status": "curvature_predictor_rejected",
+  "execution": {
+    "host": "local",
+    "gpu": "physical_gpu5_single_card",
+    "elapsed_seconds": 5325.1629114151,
+    "peak_gpu_memory_bytes": 27149745152,
+    "completed": true
+  },
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source": {
+    "representation": "d6_k4096_group160_shared_codebook_block_scale_vq",
+    "logical_bpp": 2.1207557,
+    "validation_macro_accuracy": 0.76328125,
+    "validation_balanced_loss": 0.6796913525359152,
+    "validation_text_cross_entropy": 2.4414159459993243,
+    "formal_ppl_reused_only_for_identical_source_state": 10.9447565,
+    "formal_macro6_reused_only_for_identical_source_state": 0.7172225
+  },
+  "protocol": {
+    "layers": [28, 29, 30, 31],
+    "linears": 28,
+    "total_vectors": 145465344,
+    "candidate_neighborhood": 8,
+    "gradient_views": 4,
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 31,
+    "text_train_rows": "0:4096",
+    "text_validation_rows": "4736:4864",
+    "text_audit_rows": "5504:5568",
+    "text_sequence_length": 4096,
+    "budgets_per_linear": [128, 512, 2048, 8192],
+    "hard_sets_evaluated": 12,
+    "formal_test_data_used": false
+  },
+  "candidate_statistics": {
+    "aggregate_first_order_eligible": 142842971,
+    "aggregate_first_order_rate": 0.9819725239848194,
+    "strict_consensus_eligible": 70856047,
+    "strict_consensus_rate": 0.487099160883296
+  },
+  "predictor_gate": {
+    "criterion": "curvature must lower validation balanced loss versus each matched-cardinality control at at least three of four budgets and lower the four-budget mean",
+    "passed": false,
+    "versus_aggregate_first_order": {
+      "wins": 2,
+      "required_wins": 3,
+      "curvature_mean_loss": 1.2026667679570806,
+      "control_mean_loss": 1.2163300047469094,
+      "mean_better": true,
+      "passed": false
+    },
+    "versus_strict_consensus": {
+      "wins": 4,
+      "required_wins": 3,
+      "curvature_mean_loss": 1.2026667679570806,
+      "control_mean_loss": 1.2556073533974923,
+      "mean_better": true,
+      "passed": true
+    }
+  },
+  "matched_hard_results": [
+    {"method":"aggregate_first_order","budget_per_linear":128,"switches":3584,"macro_accuracy":0.675,"balanced_loss":0.8480702192893894},
+    {"method":"aggregate_first_order","budget_per_linear":512,"switches":14336,"macro_accuracy":0.5640625,"balanced_loss":1.1381191543867373},
+    {"method":"aggregate_first_order","budget_per_linear":2048,"switches":57344,"macro_accuracy":0.44296875,"balanced_loss":1.3178974992407801},
+    {"method":"aggregate_first_order","budget_per_linear":8192,"switches":229376,"macro_accuracy":0.3703125,"balanced_loss":1.561233146070731},
+    {"method":"strict_consensus","budget_per_linear":128,"switches":3584,"macro_accuracy":0.671875,"balanced_loss":0.8482674703295279},
+    {"method":"strict_consensus","budget_per_linear":512,"switches":14336,"macro_accuracy":0.55078125,"balanced_loss":1.191663277403876},
+    {"method":"strict_consensus","budget_per_linear":2048,"switches":57344,"macro_accuracy":0.43125,"balanced_loss":1.3702063794779407},
+    {"method":"strict_consensus","budget_per_linear":8192,"switches":229376,"macro_accuracy":0.36953125,"balanced_loss":1.6122922863786244},
+    {"method":"curvature_normalized","budget_per_linear":128,"switches":3584,"macro_accuracy":0.70859375,"balanced_loss":0.8041628992158081},
+    {"method":"curvature_normalized","budget_per_linear":512,"switches":14336,"macro_accuracy":0.61015625,"balanced_loss":1.0788986886793481},
+    {"method":"curvature_normalized","budget_per_linear":2048,"switches":57344,"macro_accuracy":0.4546875,"balanced_loss":1.3289559941870266},
+    {"method":"curvature_normalized","budget_per_linear":8192,"switches":229376,"macro_accuracy":0.38359375,"balanced_loss":1.5986494897461399}
+  ],
+  "best_curvature_hard_set": {
+    "budget_per_linear": 128,
+    "switches": 3584,
+    "switch_rate": 0.00002463817086219519,
+    "validation_macro_accuracy": 0.70859375,
+    "macro_delta_percentage_points_vs_source": -5.46875,
+    "validation_balanced_loss": 0.8041628992158081,
+    "balanced_loss_relative_change_pct_vs_source": 18.31295134409052,
+    "passed_source_gate": false
+  },
+  "deployment": {
+    "checkpoint_written": false,
+    "audit_exposed_to_candidate": false,
+    "full_assignment_training_authorized": false,
+    "logical_state_changed": false
+  },
+  "artifacts": {
+    "raw_summary": "experiments/results/local_scale_curvature_probe/20260830_060218_llama3_1_8b_scale_curvature_probe_l28_31_gpu5/curvature_probe_summary.json",
+    "raw_summary_sha256": "436765bcf8590403c2ac64ca78e42884e5a1d1b86a58c53b5cdabe372a6276bc"
+  },
+  "conclusion": "Scale-conditioned diagonal local activation curvature improves strict-consensus ordering but is not a sufficient predictor of end-to-end hard validation loss. Stop the assignment-after-scale training route; no checkpoint or formal test evaluation is permitted."
+}
