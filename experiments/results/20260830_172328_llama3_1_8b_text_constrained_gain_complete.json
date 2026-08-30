@@ -1,0 +1,137 @@
+{
+  "completed": true,
+  "timestamp": "2026-08-30T17:23:28+0800",
+  "experiment": "text_constrained_set_conditional_assignment_gain",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source": {
+    "type": "audited_task_group_scale_hard_endpoint",
+    "logical_bpp": 2.1207557
+  },
+  "search_space": {
+    "layers": [28, 29, 30, 31],
+    "linears_per_layer": 7,
+    "candidate_bundles": 28,
+    "bundle_size": 128,
+    "total_vectors": 145465344,
+    "local_codeword_candidates": 8,
+    "trained_continuous_parameters": 0
+  },
+  "data_contract": {
+    "task_train_per_task": 512,
+    "task_validation_per_task": 256,
+    "task_audit_per_task": 31,
+    "tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "piqa",
+      "winogrande"
+    ],
+    "text_train_sequences": 4096,
+    "text_sequence_length": 4096,
+    "text_train_tokens": 16777216,
+    "text_validation_sequences": 128,
+    "text_audit_sequences": 64,
+    "text_train_max_relative_regression": 0.0
+  },
+  "cache_contract": {
+    "task": {
+      "parity_examples": 32,
+      "max_abs_choice_score_error": 0.000011444091796875,
+      "argmax_matches": 32,
+      "passed": true
+    },
+    "text": {
+      "hidden_bytes": 137438953472,
+      "hidden_gib": 128.0,
+      "parity_examples": 8,
+      "max_abs_cross_entropy_error": 0.0,
+      "passed": true,
+      "objective": "exact full text-train top-k teacher cross entropy"
+    }
+  },
+  "baseline": {
+    "task_combined_loss": 0.32978376645970114,
+    "task_macro_accuracy": 0.9890625,
+    "text_train_cross_entropy": 2.103553653592826
+  },
+  "candidate_outcome": {
+    "task_improving": 27,
+    "task_non_improving": 1,
+    "task_improving_text_feasible": 0,
+    "accepted_bundles": 0,
+    "accepted_switches": 0,
+    "minimum_text_cross_entropy_increase": 0.00016518316988367587,
+    "minimum_text_cross_entropy_relative_increase_percent": 0.007852576976182492,
+    "maximum_text_cross_entropy_increase": 0.016824408623506315,
+    "maximum_text_cross_entropy_relative_increase_percent": 0.7998088660477273
+  },
+  "per_layer": [
+    {
+      "layer": 28,
+      "task_improving": 7,
+      "text_feasible": 0,
+      "best_task_gain": 0.004558989331393815,
+      "best_task_gain_linear": "self_attn.k_proj",
+      "minimum_text_relative_increase_percent": 0.02976316235592189,
+      "minimum_text_increase_linear": "mlp.down_proj",
+      "curvature_block_mse_spearman": 0.9642857142857142
+    },
+    {
+      "layer": 29,
+      "task_improving": 6,
+      "text_feasible": 0,
+      "best_task_gain": 0.004714488771188019,
+      "best_task_gain_linear": "mlp.gate_proj",
+      "minimum_text_relative_increase_percent": 0.028957606586005366,
+      "minimum_text_increase_linear": "self_attn.o_proj",
+      "curvature_block_mse_spearman": 0.3571428571428571
+    },
+    {
+      "layer": 30,
+      "task_improving": 7,
+      "text_feasible": 0,
+      "best_task_gain": 0.005402519628043445,
+      "best_task_gain_linear": "mlp.up_proj",
+      "minimum_text_relative_increase_percent": 0.02602654997606529,
+      "minimum_text_increase_linear": "self_attn.o_proj",
+      "curvature_block_mse_spearman": 0.5714285714285714
+    },
+    {
+      "layer": 31,
+      "task_improving": 7,
+      "text_feasible": 0,
+      "best_task_gain": 0.0031167617473542575,
+      "best_task_gain_linear": "self_attn.k_proj",
+      "minimum_text_relative_increase_percent": 0.007852576976182492,
+      "minimum_text_increase_linear": "mlp.down_proj",
+      "curvature_block_mse_spearman": 0.7142857142857142
+    }
+  ],
+  "gates": {
+    "task_gate_passed": false,
+    "validation_accessed": false,
+    "validation_gate_passed": false,
+    "audit_accessed": false,
+    "audit_gate_passed": false,
+    "checkpoint_written": false,
+    "formal_test_data_used": false
+  },
+  "terminal_status": "text_constrained_gain_rejected",
+  "runtime": {
+    "host": "local",
+    "physical_gpu": 5,
+    "gpu_count": 1,
+    "elapsed_seconds": 13303.333119153976,
+    "elapsed_hours": 3.6953703108761044,
+    "gpu_peak_memory_bytes": 27149745152,
+    "gpu_peak_memory_gib": 25.285170793533325
+  },
+  "artifacts": {
+    "raw_summary_relative_path": "experiments/results/local_text_constrained_gain/20260830_154755_llama3_1_8b_text_constrained_gain_l28_31_gpu5/text_constrained_summary.json",
+    "raw_summary_sha256": "57eb2589170d418379d7852c4c418f37817a1ea195c94200fa2c58f6d4211cff",
+    "raw_log_committed": false,
+    "checkpoint": null
+  },
+  "claim_boundary": "On the fixed V13 curvature top-128 bundles for layers 28-31, every task-improving bundle increased exact full text-train CE; this does not establish global assignment infeasibility."
+}
