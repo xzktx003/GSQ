@@ -14,6 +14,7 @@ import argparse
 import copy
 import json
 import math
+import os
 import random
 import time
 from dataclasses import dataclass
@@ -42,6 +43,12 @@ from experiments.nowag_d6.calibrate_task_local_assignments import (
 from experiments.nowag_d6.diagnose_block_vector_gsq import (
     LINEAR_NAMES,
     get_linear_modules,
+)
+from experiments.nowag_d6.hard_scale_compensation import (
+    CompensationInfeasibleError,
+    HardScaleCompensatedApplicator,
+    apply_compensation_to_checkpoint,
+    audit_fresh_compensated_checkpoint,
 )
 from experiments.nowag_d6.probe_scale_conditioned_assignment_curvature import (
     RankedCandidates,
@@ -114,6 +121,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--text-teacher-topk", type=int, default=32)
     parser.add_argument("--text-guard-weight", type=float, default=0.25)
     parser.add_argument("--text-train-max-relative-regression", type=float, default=0.0)
+    parser.add_argument("--hard-scale-compensation", action="store_true")
     parser.add_argument("--text-cache-start-layer", type=int, default=28)
     parser.add_argument("--text-cache-batch-size", type=int, default=1)
     parser.add_argument("--text-cache-parity-examples", type=int, default=8)
@@ -226,7 +234,7 @@ def choose_text_constrained_bundle(
     *,
     incumbent_task_loss: float,
     incumbent_text_loss: float,
-    candidates: dict[Hashable, dict[str, float | None]],
+    candidates: dict[Hashable, dict[str, float | str | None]],
     task_tolerance: float,
     text_tolerance: float,
 ) -> dict[str, Any]:
@@ -248,6 +256,10 @@ def choose_text_constrained_bundle(
     feasible: list[tuple[Hashable, float, float]] = []
     rejections: dict[str, str] = {}
     for key, metrics in candidates.items():
+        infeasible_reason = metrics.get("infeasible_reason")
+        if infeasible_reason is not None:
+            rejections[str(key)] = str(infeasible_reason)
+            continue
         task_loss = metrics.get("task_loss")
         text_loss = metrics.get("text_loss")
         if task_loss is None or not math.isfinite(float(task_loss)):
@@ -526,7 +538,7 @@ def text_cache_parity(
 @torch.no_grad()
 def materialize_candidate_weight_overrides(
     model: nn.Module,
-    applicator: SparseAssignmentApplicator,
+    applicator: SparseAssignmentApplicator | HardScaleCompensatedApplicator,
     accepted: dict[tuple[int, str], RankedCandidates],
     bundles: dict[tuple[int, str], RankedCandidates],
     keys: list[tuple[int, str]],
@@ -542,6 +554,23 @@ def materialize_candidate_weight_overrides(
         }
     applicator.apply(accepted)
     return overrides
+
+
+def _checkpoint_with_hard_scale_compensation(
+    checkpoint: dict[str, Any],
+    selections: dict[tuple[int, str], RankedCandidates],
+    applicator: HardScaleCompensatedApplicator,
+    *,
+    metadata: dict[str, Any],
+    output: Path,
+) -> None:
+    compensations = applicator.selected_compensations(selections)
+    apply_compensation_to_checkpoint(checkpoint, selections, compensations)
+    checkpoint["hard_scale_compensated_assignment"] = metadata
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_suffix(output.suffix + ".tmp")
+    torch.save(checkpoint, temporary)
+    os.replace(temporary, output)
 
 
 @torch.inference_mode()
@@ -804,15 +833,25 @@ def main() -> None:
         device=device,
     )
 
-    applicator = SparseAssignmentApplicator(
-        model, checkpoint, layers=list(args.layers), device=device
-    )
+    applicator: SparseAssignmentApplicator | HardScaleCompensatedApplicator
+    if args.hard_scale_compensation:
+        applicator = HardScaleCompensatedApplicator(
+            model, checkpoint, layers=list(args.layers), device=device
+        )
+    else:
+        applicator = SparseAssignmentApplicator(
+            model, checkpoint, layers=list(args.layers), device=device
+        )
     accepted: dict[tuple[int, str], RankedCandidates] = {}
     layer_steps: list[dict[str, Any]] = []
     text_tolerance = incumbent_text_loss * args.text_train_max_relative_regression
     progress: dict[str, Any] = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "experiment": "text_constrained_set_conditional_assignment_gain",
+        "experiment": (
+            "hard_scale_compensated_set_conditional_assignment_gain"
+            if args.hard_scale_compensation
+            else "text_constrained_set_conditional_assignment_gain"
+        ),
         "completed": False,
         "arguments": vars(args),
         "data_contract": {
@@ -858,7 +897,30 @@ def main() -> None:
             key = (layer, name)
             candidate_state = dict(accepted)
             candidate_state[key] = bundles[key]
-            applicator.apply(candidate_state)
+            try:
+                applicator.apply(candidate_state)
+            except CompensationInfeasibleError as error:
+                applicator.apply(accepted)
+                candidate_records.append(
+                    {
+                        "layer": layer,
+                        "linear": name,
+                        "bundle_size": args.bundle_size,
+                        "conditioned_on": [
+                            f"{accepted_key[0]}:{accepted_key[1]}"
+                            for accepted_key in accepted
+                        ],
+                        "prediction": _selection_prediction({key: bundles[key]}),
+                        "block_output_mse_vs_incumbent": None,
+                        "train_task_objective": incumbent_task_objective,
+                        "conditional_task_gain": 0.0,
+                        "train_text_cross_entropy": None,
+                        "scale_compensation": None,
+                        "infeasible_reason": "scale_compensation_infeasible",
+                        "infeasible_detail": str(error),
+                    }
+                )
+                continue
             scores, block_mse = score_cached_task_cache(
                 model,
                 task_cache,
@@ -887,6 +949,12 @@ def main() -> None:
                     )
                     - task_loss,
                     "train_text_cross_entropy": None,
+                    "scale_compensation": (
+                        applicator.compensation_for(key, bundles[key]).summary()
+                        if isinstance(applicator, HardScaleCompensatedApplicator)
+                        else None
+                    ),
+                    "infeasible_reason": None,
                 }
             )
 
@@ -928,6 +996,7 @@ def main() -> None:
                         record["train_task_objective"]["balanced_combined_loss"]
                     ),
                     "text_loss": record["train_text_cross_entropy"],
+                    "infeasible_reason": record["infeasible_reason"],
                 }
                 for record in candidate_records
             },
@@ -945,13 +1014,18 @@ def main() -> None:
             incumbent_task_objective = selected_record["train_task_objective"]
             incumbent_text_loss = float(selected_record["train_text_cross_entropy"])
 
+        finite_control_records = [
+            record
+            for record in candidate_records
+            if record["block_output_mse_vs_incumbent"] is not None
+        ]
         curvature_costs = [
             float(record["prediction"]["curvature_cost_sum"])
-            for record in candidate_records
+            for record in finite_control_records
         ]
         block_mses = [
             float(record["block_output_mse_vs_incumbent"])
-            for record in candidate_records
+            for record in finite_control_records
         ]
         step = {
             "layer": layer,
@@ -960,8 +1034,12 @@ def main() -> None:
             "decision": decision,
             "positive_control": {
                 "quantity": "bundle curvature cost vs measured immediate block-output MSE",
-                "spearman": spearman_rank_correlation(curvature_costs, block_mses),
-                "count": len(candidate_records),
+                "spearman": (
+                    spearman_rank_correlation(curvature_costs, block_mses)
+                    if len(finite_control_records) >= 2
+                    else None
+                ),
+                "count": len(finite_control_records),
             },
         }
         layer_steps.append(step)
@@ -1066,13 +1144,11 @@ def main() -> None:
             max_text_loss_regression=args.text_max_relative_regression,
         )
     checkpoint_written = False
+    checkpoint_contract: dict[str, Any] | None = None
     if audit_gate_passed:
         if not args.output_checkpoint:
             raise ValueError("accepted text-constrained endpoint requires checkpoint path")
-        _checkpoint_with_selection(
-            copy.deepcopy(checkpoint),
-            accepted,
-            metadata={
+        checkpoint_metadata = {
                 "method": "exact_text_constrained_conditional_assignment_search",
                 "bundle_size": args.bundle_size,
                 "accepted_bundles": [f"{key[0]}:{key[1]}" for key in accepted],
@@ -1080,9 +1156,47 @@ def main() -> None:
                 "train_text_cross_entropy": incumbent_text_loss,
                 "validation": selected_validation,
                 "audit": candidate_audit,
-            },
-            output=Path(args.output_checkpoint),
-        )
+            }
+        if isinstance(applicator, HardScaleCompensatedApplicator):
+            checkpoint_metadata["method"] = (
+                "hard_assignment_with_analytic_local_group_scale_compensation"
+            )
+            checkpoint_metadata["compensations"] = {
+                f"{key[0]}:{key[1]}": compensation.summary()
+                for key, compensation in applicator.selected_compensations(accepted).items()
+            }
+            _checkpoint_with_hard_scale_compensation(
+                copy.deepcopy(checkpoint),
+                accepted,
+                applicator,
+                metadata=checkpoint_metadata,
+                output=Path(args.output_checkpoint),
+            )
+            fresh_checkpoint = torch.load(
+                args.output_checkpoint,
+                map_location="cpu",
+                weights_only=not args.trusted_checkpoint,
+            )
+            try:
+                checkpoint_contract = audit_fresh_compensated_checkpoint(
+                    checkpoint,
+                    fresh_checkpoint,
+                    model,
+                    accepted,
+                    device=device,
+                )
+            except Exception:
+                Path(args.output_checkpoint).unlink(missing_ok=True)
+                raise
+            finally:
+                del fresh_checkpoint
+        else:
+            _checkpoint_with_selection(
+                copy.deepcopy(checkpoint),
+                accepted,
+                metadata=checkpoint_metadata,
+                output=Path(args.output_checkpoint),
+            )
         checkpoint_written = True
     applicator.restore()
 
@@ -1091,7 +1205,11 @@ def main() -> None:
         **progress,
         "completed": True,
         "method": {
-            "coordinate": "one fixed curvature-ranked assignment bundle per Linear",
+            "coordinate": (
+                "one fixed hard-assignment bundle plus analytic affected-group scale projection per Linear"
+                if args.hard_scale_compensation
+                else "one fixed curvature-ranked assignment bundle per Linear"
+            ),
             "search": "causal one-pass constrained discrete coordinate search",
             "feasible_set": "non-regressing exact full text-train top-k teacher cross entropy",
             "selection": "minimum task-train combined loss inside the text-feasible set",
@@ -1099,6 +1217,12 @@ def main() -> None:
             "text_train_sequences": len(text_train_examples),
             "text_train_sequence_length": args.text_sequence_length,
             "trained_parameters": 0,
+            "scale_compensation": (
+                "closed-form incumbent-hard-weight weighted least-squares on touched groups"
+                if args.hard_scale_compensation
+                else None
+            ),
+            "hard_assignment_precedes_scale_compensation": args.hard_scale_compensation,
             "logical_bitrate_changed": False,
         },
         "total_vectors": total_vectors,
@@ -1115,6 +1239,7 @@ def main() -> None:
         "candidate_audit": candidate_audit,
         "audit_gate_passed": audit_gate_passed,
         "checkpoint_written": checkpoint_written,
+        "checkpoint_contract": checkpoint_contract,
         "output_checkpoint": args.output_checkpoint if checkpoint_written else None,
         "formal_test_data_used": False,
         "elapsed_seconds": time.time() - started,

@@ -16,6 +16,7 @@ CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-5}"
 MIN_FREE_MIB="${MIN_FREE_MIB:-50000}"
 MIN_AVAILABLE_RAM_GIB="${MIN_AVAILABLE_RAM_GIB:-500}"
 RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-1}"
+HARD_SCALE_COMPENSATION="${HARD_SCALE_COMPENSATION:-0}"
 RESULT_ROOT="${RESULT_ROOT:-${PROJECT_ROOT}/experiments/results/local_text_constrained_gain}"
 RUN_ID="${RUN_ID:-$(date +%Y%m%d_%H%M%S)_llama3_1_8b_text_constrained_gain_l28_31_gpu${CUDA_PHYSICAL_DEVICE}}"
 RESULT_DIR="${RESULT_ROOT}/${RUN_ID}"
@@ -29,8 +30,8 @@ for integer_value in "${CUDA_PHYSICAL_DEVICE}" "${MIN_FREE_MIB}" "${MIN_AVAILABL
     exit 2
   fi
 done
-if [[ ! "${RUN_FORMAL_EVAL}" =~ ^[01]$ ]]; then
-  echo "RUN_FORMAL_EVAL must be 0 or 1" >&2
+if [[ ! "${RUN_FORMAL_EVAL}" =~ ^[01]$ ]] || [[ ! "${HARD_SCALE_COMPENSATION}" =~ ^[01]$ ]]; then
+  echo "RUN_FORMAL_EVAL and HARD_SCALE_COMPENSATION must be 0 or 1" >&2
   exit 2
 fi
 if [[ -e "${RESULT_DIR}" ]]; then
@@ -101,7 +102,21 @@ mapfile -t TEXT_AUDIT_ROWS < <(seq 5568 5631)
 mkdir -p "${RESULT_DIR}/lm_eval"
 cd "${PROJECT_ROOT}"
 
-echo "text_constrained_gain_started" > "${RESULT_DIR}/pipeline.status"
+COMPENSATION_ARGS=()
+if [[ "${HARD_SCALE_COMPENSATION}" == "1" ]]; then
+  COMPENSATION_ARGS+=(--hard-scale-compensation)
+  STARTED_STATUS="hard_scale_compensated_gain_started"
+  REJECTED_STATUS="hard_scale_compensated_gain_rejected"
+  ACCEPTED_STATUS="hard_scale_compensated_gain_accepted_no_formal_eval"
+  METHOD_LABEL="Hard-scale-compensated"
+else
+  STARTED_STATUS="text_constrained_gain_started"
+  REJECTED_STATUS="text_constrained_gain_rejected"
+  ACCEPTED_STATUS="text_constrained_gain_accepted_no_formal_eval"
+  METHOD_LABEL="Text-constrained"
+fi
+
+echo "${STARTED_STATUS}" > "${RESULT_DIR}/pipeline.status"
 "${PYTHON}" -m experiments.nowag_d6.probe_text_constrained_assignment_gain \
   --model "${LLAMA_MODEL}" \
   --checkpoint "${SOURCE_CHECKPOINT}" \
@@ -136,6 +151,7 @@ echo "text_constrained_gain_started" > "${RESULT_DIR}/pipeline.status"
   --text-teacher-topk 32 \
   --text-guard-weight 0.25 \
   --text-train-max-relative-regression 0.0 \
+  "${COMPENSATION_ARGS[@]}" \
   --text-cache-start-layer 28 \
   --text-cache-batch-size 1 \
   --text-cache-parity-examples 8 \
@@ -173,15 +189,31 @@ jq -e '
 
 if ! jq -e '.audit_gate_passed == true and .checkpoint_written == true' "${SUMMARY}" >/dev/null; then
   test ! -e "${CHECKPOINT}"
-  echo "text_constrained_gain_rejected" > "${RESULT_DIR}/pipeline.status"
-  echo "Text-constrained hard search produced no deployable endpoint: ${RESULT_DIR}"
+  echo "${REJECTED_STATUS}" > "${RESULT_DIR}/pipeline.status"
+  echo "${METHOD_LABEL} hard search produced no deployable endpoint: ${RESULT_DIR}"
   exit 0
 fi
 
 test -f "${CHECKPOINT}"
+if [[ "${HARD_SCALE_COMPENSATION}" == "1" ]]; then
+  jq -e '
+    .arguments.hard_scale_compensation == true and
+    .checkpoint_contract.assignments_changed == true and
+    .checkpoint_contract.assignment_dtype == "int32" and
+    .checkpoint_contract.group_scales_changed == true and
+    .checkpoint_contract.group_scale_dtype == "float16" and
+    .checkpoint_contract.codebooks_changed == false and
+    .checkpoint_contract.normalizers_changed == false and
+    .checkpoint_contract.fixed_metadata_exact == true and
+    .checkpoint_contract.untouched_states_exact == true and
+    .checkpoint_contract.fresh_reconstruction_exact == true and
+    .checkpoint_contract.fresh_reconstruction_max_abs == 0 and
+    .checkpoint_contract.logical_bitrate_changed == false
+  ' "${SUMMARY}" >/dev/null
+fi
 if [[ "${RUN_FORMAL_EVAL}" == "0" ]]; then
-  echo "text_constrained_gain_accepted_no_formal_eval" > "${RESULT_DIR}/pipeline.status"
-  echo "Text-constrained endpoint passed internal gates: ${RESULT_DIR}"
+  echo "${ACCEPTED_STATUS}" > "${RESULT_DIR}/pipeline.status"
+  echo "${METHOD_LABEL} endpoint passed internal gates: ${RESULT_DIR}"
   exit 0
 fi
 
