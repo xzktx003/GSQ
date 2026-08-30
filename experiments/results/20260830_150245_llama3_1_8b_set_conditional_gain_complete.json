@@ -1,0 +1,73 @@
+{
+  "experiment": "llama3_1_8b_causal_set_conditional_assignment_gain",
+  "timestamp": "2026-08-30T15:02:45+08:00",
+  "run_id": "20260830_110033_llama3_1_8b_set_conditional_gain_l28_31_gpu7",
+  "completed": true,
+  "valid_method_result": true,
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source_bpp": 2.1207557091346154,
+  "layers": [28, 29, 30, 31],
+  "single_local_gpu": 7,
+  "server_14_used": false,
+  "data": {
+    "tasks": ["arc_challenge", "arc_easy", "hellaswag", "piqa", "winogrande"],
+    "per_task_train_validation_audit": [512, 256, 31],
+    "text_train_validation_audit_rows": [4096, 128, 64],
+    "text_sequence_length": 4096,
+    "formal_test_data_used": false
+  },
+  "cache_parity": {
+    "reference_mode": "same_full_forward_batches",
+    "checked_examples": 32,
+    "task_counts": {"arc_challenge": 7, "arc_easy": 7, "hellaswag": 6, "piqa": 6, "winogrande": 6},
+    "max_abs_choice_score_error": 0.000011444091796875,
+    "argmax_matches": 32,
+    "tolerance": 0.02,
+    "passed": true
+  },
+  "accepted_bundles": [
+    {"layer": 28, "linear": "self_attn.k_proj", "switches": 128, "conditional_gain": 0.004558989331393815, "curvature_mse_spearman": 0.9642857142857142},
+    {"layer": 29, "linear": "self_attn.v_proj", "switches": 128, "conditional_gain": 0.0012240719861217886, "curvature_mse_spearman": 0.3571428571428571},
+    {"layer": 30, "linear": "mlp.gate_proj", "switches": 128, "conditional_gain": 0.002537537470899298, "curvature_mse_spearman": 0.5714285714285714},
+    {"layer": 31, "linear": "self_attn.v_proj", "switches": 128, "conditional_gain": 0.0006784856146673235, "curvature_mse_spearman": 0.8214285714285713}
+  ],
+  "accepted_switches": 512,
+  "accepted_switch_rate": 0.000003519738694599313,
+  "train": {
+    "source_combined_loss": 0.32978376645970114,
+    "selected_combined_loss": 0.3207846820566189,
+    "relative_loss_change_percent": -2.728783,
+    "source_macro_accuracy": 0.9890625,
+    "selected_macro_accuracy": 0.9859375,
+    "macro_change_pp": -0.3125
+  },
+  "validation": {
+    "source_balanced_loss": 0.6796913525359152,
+    "selected_balanced_loss": 0.6722700780103231,
+    "relative_loss_change_percent": -1.091859,
+    "source_macro_accuracy": 0.76328125,
+    "selected_macro_accuracy": 0.759375,
+    "macro_change_pp": -0.390625,
+    "source_text_cross_entropy": 2.4414159459993243,
+    "selected_text_cross_entropy": 2.4638437749817967,
+    "relative_text_change_percent": 0.918640,
+    "text_regression_limit_percent": 0.5
+  },
+  "gates": {
+    "task_gate_passed": true,
+    "validation_gate_passed": false,
+    "audit_gate_passed": false,
+    "checkpoint_written": false,
+    "formal_ppl_run": false,
+    "formal_lm_eval_run": false,
+    "terminal_status": "set_conditional_gain_rejected"
+  },
+  "resources": {
+    "elapsed_seconds": 12653.271723985672,
+    "elapsed_hours": 3.514798,
+    "gpu_peak_memory_bytes": 27149745152,
+    "gpu_peak_memory_gib": 25.285171508789062
+  },
+  "source_summary_sha256": "35211ee200e54019a12308b718a24568fcc611c34078e48abe6b95f6709a9d2c",
+  "conclusion": "Set-conditional evaluation converts four local bundles into genuine in-training gains and passes the held-out task gate, but the endpoint violates the pre-registered text guard; task-only conditional gain is not a language-preserving deployment certificate."
+}

@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -24,6 +25,13 @@ from experiments.nowag_d6.probe_scale_conditioned_assignment_curvature import (
     SparseAssignmentApplicator,
     curvature_predictor_gate,
     rank_scale_conditioned_candidates,
+)
+from experiments.nowag_d6.probe_set_conditional_assignment_gain import (
+    accept_conditional_bundle,
+    score_batched_task_examples,
+    select_cache_parity_indices,
+    summarize_cached_task_scores,
+    spearman_rank_correlation,
 )
 
 
@@ -102,18 +110,15 @@ def test_proposal_examples_are_stratified_into_disjoint_gradient_views() -> None
         (item["task"], item["document_index"])
         for task_view, _text_view in views
         for item in task_view
-    } == {
-        (item["task"], item["document_index"])
-        for item in task_examples
-    }
+    } == {(item["task"], item["document_index"]) for item in task_examples}
     assert {
-        item["row"]
-        for _task_view, text_view in views
-        for item in text_view
+        item["row"] for _task_view, text_view in views for item in text_view
     } == set(range(8))
 
 
-def test_consensus_proposal_freezes_vectors_without_one_shared_descent_neighbor() -> None:
+def test_consensus_proposal_freezes_vectors_without_one_shared_descent_neighbor() -> (
+    None
+):
     codebook = torch.tensor(
         [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
         dtype=torch.float32,
@@ -365,12 +370,14 @@ def test_joint_parametrization_trains_scale_and_switch_then_folds_exactly() -> N
     assert torch.count_nonzero(parametrization.log_group_scale_delta) == 0
     parametrization.set_hard_mode(True)
     expected = torch.tensor(
-        [[
-            float(state["group_scale"][0, 0]) * 6.0,
-            0.0,
-            0.0,
-            float(state["group_scale"][0, 1]) * 22.0,
-        ]]
+        [
+            [
+                float(state["group_scale"][0, 0]) * 6.0,
+                0.0,
+                0.0,
+                float(state["group_scale"][0, 1]) * 22.0,
+            ]
+        ]
     )
     assert torch.equal(parametrization(torch.zeros(1, 4)), expected)
 
@@ -586,7 +593,9 @@ def test_local_assignment_launcher_is_single_local_gpu_and_runs_formal_eval() ->
     assert "evaluate_vector_checkpoint" in launcher
     assert "evaluate_logical_checkpoint_lm_eval" in launcher
     assert "--projection-stages 4" in launcher
-    assert 'OPTIMIZATION_OBJECTIVE="${OPTIMIZATION_OBJECTIVE:-task_adapted}"' in launcher
+    assert (
+        'OPTIMIZATION_OBJECTIVE="${OPTIMIZATION_OBJECTIVE:-task_adapted}"' in launcher
+    )
     assert '--optimization-objective "${OPTIMIZATION_OBJECTIVE}"' in launcher
     assert 'TASK_SPLIT_OFFSET="${TASK_SPLIT_OFFSET:-0}"' in launcher
     assert '--task-split-offset "${TASK_SPLIT_OFFSET}"' in launcher
@@ -600,18 +609,26 @@ def test_local_assignment_launcher_is_single_local_gpu_and_runs_formal_eval() ->
     assert '--text-sequence-length "${TEXT_SEQUENCE_LENGTH}"' in launcher
     assert 'RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-1}"' in launcher
     assert 'if [[ "${RUN_FORMAL_EVAL}" == "0" ]]' in launcher
-    assert 'calibration_completed_no_formal_eval' in launcher
-    assert "20260821_215000_llama3_8b_full_staged_jointgroup160_officialgsq4096_128_512_seed0_gpu1" in launcher
+    assert "calibration_completed_no_formal_eval" in launcher
+    assert (
+        "20260821_215000_llama3_8b_full_staged_jointgroup160_officialgsq4096_128_512_seed0_gpu1"
+        in launcher
+    )
 
 
-def test_text_teacher_only_launcher_reuses_matched_anchor_without_task_selection() -> None:
+def test_text_teacher_only_launcher_reuses_matched_anchor_without_task_selection() -> (
+    None
+):
     launcher = (
         Path(__file__).parents[1]
         / "experiments/llama_qtip/run_llama3_1_8b_text_teacher_only_assignment_local.sh"
     ).read_text(encoding="utf-8")
     assert "10.30.0.14" not in launcher
     assert 'OPTIMIZATION_OBJECTIVE="text_teacher_only"' in launcher
-    assert "20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512" in launcher
+    assert (
+        "20260825_110807_llama3_1_8b_matched_vector_assignment_gpu2_vector_official4096_128_512"
+        in launcher
+    )
     assert "TASK_TRAIN_PER_TASK=512" in launcher
     assert "TEXT_TRAIN_COUNT=4096" in launcher
     assert "TEXT_VALIDATION_START=4736" in launcher
@@ -620,31 +637,35 @@ def test_text_teacher_only_launcher_reuses_matched_anchor_without_task_selection
     assert "CUDA_PHYSICAL_DEVICE" in launcher
 
 
-def test_scale_hard_handoff_launcher_repairs_assignments_from_frozen_scale_state() -> None:
+def test_scale_hard_handoff_launcher_repairs_assignments_from_frozen_scale_state() -> (
+    None
+):
     launcher = (
         Path(__file__).parents[1]
         / "experiments/llama_qtip/run_llama3_1_8b_scale_hard_assignment_repair_local.sh"
     ).read_text(encoding="utf-8")
     assert "10.30.0.14" not in launcher
     assert "local_matched_task_group_scale" in launcher
-    assert "20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2" in launcher
-    assert 'TRAIN_GROUP_SCALES=0' in launcher
-    assert 'TASK_TRAIN_PER_TASK=512' in launcher
-    assert 'TASK_VALIDATION_PER_TASK=256' in launcher
-    assert 'TASK_AUDIT_PER_TASK=31' in launcher
-    assert 'TASK_AUDIT_OFFSET=1088' in launcher
+    assert (
+        "20260828_172310_llama3_1_8b_matched_task_group_scale_l28_31_gpu2" in launcher
+    )
+    assert "TRAIN_GROUP_SCALES=0" in launcher
+    assert "TASK_TRAIN_PER_TASK=512" in launcher
+    assert "TASK_VALIDATION_PER_TASK=256" in launcher
+    assert "TASK_AUDIT_PER_TASK=31" in launcher
+    assert "TASK_AUDIT_OFFSET=1088" in launcher
     assert "llama3_1_8b_fineweb4736_c4guard768_5504x4096.pt" in launcher
-    assert 'TEXT_TRAIN_START=0' in launcher
-    assert 'TEXT_TRAIN_COUNT=4096' in launcher
-    assert 'TEXT_VALIDATION_START=4736' in launcher
-    assert 'TEXT_VALIDATION_COUNT=128' in launcher
-    assert 'TEXT_AUDIT_START=5440' in launcher
-    assert 'TEXT_AUDIT_COUNT=64' in launcher
-    assert 'TEXT_SEQUENCE_LENGTH=4096' in launcher
-    assert 'RUN_FORMAL_EVAL=1' in launcher
+    assert "TEXT_TRAIN_START=0" in launcher
+    assert "TEXT_TRAIN_COUNT=4096" in launcher
+    assert "TEXT_VALIDATION_START=4736" in launcher
+    assert "TEXT_VALIDATION_COUNT=128" in launcher
+    assert "TEXT_AUDIT_START=5440" in launcher
+    assert "TEXT_AUDIT_COUNT=64" in launcher
+    assert "TEXT_SEQUENCE_LENGTH=4096" in launcher
+    assert "RUN_FORMAL_EVAL=1" in launcher
     assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-2}"' in launcher
-    assert 'group_scales_changed == false' in launcher
-    assert 'logical_bitrate_changed == false' in launcher
+    assert "group_scales_changed == false" in launcher
+    assert "logical_bitrate_changed == false" in launcher
 
 
 def test_scale_consensus_launcher_uses_four_gradient_views_and_stops_at_gate() -> None:
@@ -654,17 +675,19 @@ def test_scale_consensus_launcher_uses_four_gradient_views_and_stops_at_gate() -
     ).read_text(encoding="utf-8")
     assert "10.30.0.14" not in launcher
     assert "local_matched_task_group_scale" in launcher
-    assert 'PROPOSAL_GRADIENT_SHARDS=4' in launcher
-    assert 'TRAIN_GROUP_SCALES=0' in launcher
+    assert "PROPOSAL_GRADIENT_SHARDS=4" in launcher
+    assert "TRAIN_GROUP_SCALES=0" in launcher
     assert 'RUN_FORMAL_EVAL="${RUN_FORMAL_EVAL:-0}"' in launcher
-    assert 'TASK_TRAIN_PER_TASK=512' in launcher
-    assert 'TASK_VALIDATION_PER_TASK=256' in launcher
+    assert "TASK_TRAIN_PER_TASK=512" in launcher
+    assert "TASK_VALIDATION_PER_TASK=256" in launcher
     assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-5}"' in launcher
-    assert 'best_epoch > 0' in launcher
-    assert 'assignments_changed == true' in launcher
+    assert "best_epoch > 0" in launcher
+    assert "assignments_changed == true" in launcher
 
 
-def test_scale_curvature_probe_is_full_protocol_single_gpu_and_pretraining_gated() -> None:
+def test_scale_curvature_probe_is_full_protocol_single_gpu_and_pretraining_gated() -> (
+    None
+):
     launcher = (
         Path(__file__).parents[1]
         / "experiments/llama_qtip/run_llama3_1_8b_scale_curvature_probe_local.sh"
@@ -684,6 +707,164 @@ def test_scale_curvature_probe_is_full_protocol_single_gpu_and_pretraining_gated
     assert "(.evaluations | length) == 12" in launcher
     assert "curvature_predictor_rejected" in launcher
     assert "curvature_predictor_passed_training_required" in launcher
+    assert "evaluate_vector_checkpoint" in launcher
+    assert "evaluate_logical_checkpoint_lm_eval" in launcher
+
+
+def test_set_conditional_bundle_accepts_only_a_strict_hard_objective_gain() -> None:
+    decision = accept_conditional_bundle(
+        incumbent_loss=1.0,
+        candidate_losses={"q_proj": 1.01, "o_proj": 0.97, "down_proj": 0.99},
+        tolerance=1e-7,
+    )
+    assert decision == {
+        "accepted": True,
+        "key": "o_proj",
+        "loss": pytest.approx(0.97),
+        "gain": pytest.approx(0.03),
+    }
+    rejected = accept_conditional_bundle(
+        incumbent_loss=1.0,
+        candidate_losses={"q_proj": 1.0, "o_proj": 1.01},
+        tolerance=1e-7,
+    )
+    assert rejected["accepted"] is False
+    assert rejected["key"] is None
+    assert rejected["loss"] == pytest.approx(1.0)
+
+
+def test_cached_task_score_summary_balances_tasks_and_includes_teacher_kl() -> None:
+    examples = [
+        {"task": "a", "gold": 0, "teacher_scores": torch.tensor([2.0, 0.0])},
+        {"task": "a", "gold": 1, "teacher_scores": torch.tensor([0.0, 2.0])},
+        {"task": "b", "gold": 0, "teacher_scores": torch.tensor([1.0, 0.0])},
+    ]
+    scores = [
+        torch.tensor([2.0, 0.0]),
+        torch.tensor([0.0, 2.0]),
+        torch.tensor([0.5, 0.0]),
+    ]
+    summary = summarize_cached_task_scores(
+        scores,
+        examples,
+        teacher_kl_weight=0.25,
+        teacher_temperature=1.0,
+    )
+    loss_a = float(
+        torch.nn.functional.cross_entropy(torch.tensor([[2.0, 0.0]]), torch.tensor([0]))
+    )
+    loss_b = float(
+        torch.nn.functional.cross_entropy(torch.tensor([[0.5, 0.0]]), torch.tensor([0]))
+    )
+    assert summary["balanced_supervised_loss"] == pytest.approx((loss_a + loss_b) / 2)
+    assert summary["balanced_teacher_kl"] > 0
+    assert summary["balanced_combined_loss"] > summary["balanced_supervised_loss"]
+    assert summary["macro_accuracy"] == pytest.approx(1.0)
+
+
+def test_batched_task_scoring_preserves_choice_alignment() -> None:
+    class FakeModel:
+        def __init__(self) -> None:
+            self.batch_sizes: list[int] = []
+
+        def __call__(
+            self, *, input_ids: torch.Tensor, use_cache: bool
+        ) -> SimpleNamespace:
+            assert use_cache is False
+            self.batch_sizes.append(input_ids.shape[0])
+            vocabulary = torch.arange(16, dtype=torch.float32).view(1, 1, -1)
+            position = torch.arange(input_ids.shape[1], dtype=torch.float32).view(
+                1, -1, 1
+            )
+            batch = torch.zeros(input_ids.shape[0], 1, 1)
+            return SimpleNamespace(logits=batch + vocabulary + position)
+
+    examples = [
+        {
+            "task": "a",
+            "choices": [
+                {"input_ids": [1, 2, 3, 4], "continuation_start": 2},
+                {"input_ids": [1, 5, 6, 7, 8], "continuation_start": 3},
+            ],
+        },
+        {
+            "task": "b",
+            "choices": [
+                {"input_ids": [1, 9, 10, 11], "continuation_start": 2},
+                {"input_ids": [1, 12, 13, 14], "continuation_start": 2},
+            ],
+        },
+    ]
+    model = FakeModel()
+
+    scores = score_batched_task_examples(
+        model, examples, batch_size=2, device=torch.device("cpu")
+    )
+
+    assert [row.shape for row in scores] == [torch.Size([2]), torch.Size([2])]
+    assert sorted(model.batch_sizes) == [1, 1, 2]
+    assert scores[0][0] != scores[0][1]
+    assert scores[1][0] != scores[1][1]
+
+
+def test_spearman_positive_control_handles_monotonic_and_constant_inputs() -> None:
+    assert spearman_rank_correlation(
+        [1.0, 2.0, 4.0], [10.0, 20.0, 40.0]
+    ) == pytest.approx(1.0)
+    assert spearman_rank_correlation(
+        [1.0, 2.0, 4.0], [40.0, 20.0, 10.0]
+    ) == pytest.approx(-1.0)
+    assert spearman_rank_correlation([1.0, 1.0, 1.0], [1.0, 2.0, 3.0]) is None
+
+
+def test_cache_parity_slice_stratifies_tasks_and_sequence_shapes() -> None:
+    examples = []
+    for task in ("a", "b", "c"):
+        for length in range(4, 14):
+            examples.append(
+                {
+                    "task": task,
+                    "choices": [
+                        {
+                            "input_ids": list(range(length)),
+                            "continuation_start": length - 2,
+                        }
+                    ],
+                }
+            )
+    indices = select_cache_parity_indices(examples, count=9)
+    selected = [examples[index] for index in indices]
+    assert len(indices) == 9
+    assert {task: sum(row["task"] == task for row in selected) for task in "abc"} == {
+        "a": 3,
+        "b": 3,
+        "c": 3,
+    }
+    lengths = [len(row["choices"][0]["input_ids"]) for row in selected]
+    assert min(lengths) == 4
+    assert max(lengths) == 13
+
+
+def test_set_conditional_launcher_uses_full_train_cache_and_one_local_gpu() -> None:
+    launcher = (
+        Path(__file__).parents[1]
+        / "experiments/llama_qtip/run_llama3_1_8b_set_conditional_gain_local.sh"
+    ).read_text(encoding="utf-8")
+    assert "10.30.0.14" not in launcher
+    assert 'CUDA_PHYSICAL_DEVICE="${CUDA_PHYSICAL_DEVICE:-7}"' in launcher
+    assert 'MIN_FREE_MIB="${MIN_FREE_MIB:-50000}"' in launcher
+    assert "probe_set_conditional_assignment_gain" in launcher
+    assert "--proposal-gradient-shards 4" in launcher
+    assert "--bundle-size 128" in launcher
+    assert "--train-per-task 512" in launcher
+    assert "--validation-per-task 256" in launcher
+    assert "--audit-per-task 31" in launcher
+    assert "--cache-start-layer 28" in launcher
+    assert "--cache-parity-examples 32" in launcher
+    assert "mapfile -t TEXT_TRAIN_ROWS < <(seq 0 4095)" in launcher
+    assert "mapfile -t TEXT_VALIDATION_ROWS < <(seq 4736 4863)" in launcher
+    assert "mapfile -t TEXT_AUDIT_ROWS < <(seq 5568 5631)" in launcher
+    assert "set_conditional_gain_rejected" in launcher
     assert "evaluate_vector_checkpoint" in launcher
     assert "evaluate_logical_checkpoint_lm_eval" in launcher
 
@@ -708,7 +889,9 @@ def test_local_assignment_launcher_exposes_layer_and_data_budget_contract() -> N
     assert '--text-sequence-length "${TEXT_SEQUENCE_LENGTH}"' in launcher
 
 
-def test_backward_frontier_launcher_uses_official_text_budget_and_one_local_gpu() -> None:
+def test_backward_frontier_launcher_uses_official_text_budget_and_one_local_gpu() -> (
+    None
+):
     launcher = (
         Path(__file__).parents[1]
         / "experiments/llama_qtip/run_llama3_8b_backward_frontier_assignment_official_local.sh"

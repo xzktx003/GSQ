@@ -24,6 +24,7 @@ import torch
 import torch.nn.functional as F
 from lion_pytorch import Lion
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.masking_utils import create_causal_mask
 
 from experiments.llama_qtip.protocol import (
     infer_model_family,
@@ -483,10 +484,17 @@ def run_hidden_block_output(
     block = model.model.layers[layer_index]
     position_ids = torch.arange(
         hidden_states.shape[1], device=hidden_states.device, dtype=torch.long
-    ).unsqueeze(0).expand(hidden_states.shape[0], -1)
+    ).unsqueeze(0)
+    causal_mask = create_causal_mask(
+        config=model.config,
+        inputs_embeds=hidden_states,
+        attention_mask=None,
+        past_key_values=None,
+        position_ids=position_ids,
+    )
     with patched_linear_weights(modules, weights):
         kwargs = {
-            "attention_mask": None,
+            "attention_mask": causal_mask,
             "position_ids": position_ids,
             "use_cache": False,
         }

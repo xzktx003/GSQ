@@ -1,0 +1,29 @@
+{
+  "run_id": "20260830_094655_llama3_1_8b_set_conditional_gain_l28_31_gpu7",
+  "completed": false,
+  "valid_method_result": false,
+  "exit_code": 1,
+  "failed_stage": "prefix_cache_parity",
+  "method_search_started": false,
+  "formal_test_data_used": false,
+  "checkpoint_written": false,
+  "observed_parity": {
+    "checked_examples": 32,
+    "max_abs_choice_score_error": 0.1261281967163086,
+    "argmax_matches": 32,
+    "tolerance": 0.02,
+    "passed": false,
+    "reference_mode": "singleton_full_forward"
+  },
+  "root_cause": [
+    "direct DecoderLayer replay omitted the causal attention mask",
+    "the parity reference compared batched replay against singleton full forwards and therefore mixed cache error with BF16 batch-shape variance"
+  ],
+  "postmortem_evidence": {
+    "fixed_manual_full_forward_logit_max_error": 0.0,
+    "cached_vs_same_full_batch_max_score_error": 0.0005285739898681641,
+    "full_batch_vs_singleton_max_score_difference": 0.25441551208496094,
+    "focused_tests_passed": 56
+  },
+  "disposition": "infrastructure failure; repaired before formal rerun and excluded from method conclusions"
+}

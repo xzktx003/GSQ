@@ -3,12 +3,42 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
+from torch import nn
+from transformers import LlamaConfig
 
 from experiments.nowag_d6.diagnose_block_vector_gsq import LINEAR_NAMES
 from experiments.nowag_d6 import run_prefix_vector_gsq as runner
+
+
+class _RecordingDecoderBlock(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.attention_mask: torch.Tensor | None = None
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        *,
+        attention_mask: torch.Tensor | None = None,
+        **_kwargs: object,
+    ) -> tuple[torch.Tensor]:
+        self.attention_mask = attention_mask
+        return (hidden_states,)
+
+
+class _DummyRotary(nn.Module):
+    def forward(
+        self, hidden_states: torch.Tensor, position_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        shape = (hidden_states.shape[0], hidden_states.shape[1], 2)
+        return (
+            torch.ones(shape, dtype=hidden_states.dtype),
+            torch.zeros(shape, dtype=hidden_states.dtype),
+        )
 
 
 def _logical_state(*, group_scale: bool = True) -> dict[str, torch.Tensor]:
@@ -42,9 +72,7 @@ def _checkpoint(layer_count: int = 2) -> dict[str, object]:
             "calib_sequences": 8,
         },
         "layers": {
-            str(index): {
-                name: _logical_state() for name in LINEAR_NAMES
-            }
+            str(index): {name: _logical_state() for name in LINEAR_NAMES}
             for index in range(layer_count)
         },
     }
@@ -73,6 +101,31 @@ def _args() -> argparse.Namespace:
     )
 
 
+def test_hidden_block_replay_preserves_causal_attention() -> None:
+    config = LlamaConfig(
+        hidden_size=4,
+        intermediate_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=1,
+        num_key_value_heads=1,
+    )
+    config._attn_implementation = "eager"
+    block = _RecordingDecoderBlock()
+    model = SimpleNamespace(
+        config=config,
+        model=SimpleNamespace(layers=[block], rotary_emb=_DummyRotary()),
+    )
+    hidden = torch.zeros(1, 4, 4)
+
+    output = runner.run_hidden_block_output(model, 0, {}, hidden, weights=None)
+
+    assert torch.equal(output, hidden)
+    assert block.attention_mask is not None
+    assert block.attention_mask.shape == (1, 1, 4, 4)
+    assert block.attention_mask[0, 0, 3, 0] == 0
+    assert block.attention_mask[0, 0, 0, 1] < -1e20
+
+
 def test_resume_artifacts_require_contiguous_matching_completed_layers() -> None:
     checkpoint = _checkpoint()
     result = _result()
@@ -87,9 +140,7 @@ def test_resume_artifacts_require_contiguous_matching_completed_layers() -> None
     assert summary.completed_layers == 2
     assert summary.total_quantized_weights == 2 * len(LINEAR_NAMES) * 8
     expected_state_bits = 4 * 2 + 4 * 2 * 16 + (2 + 4) * 16 + 2 * 2 * 16
-    assert summary.total_logical_bits == (
-        2 * len(LINEAR_NAMES) * expected_state_bits
-    )
+    assert summary.total_logical_bits == (2 * len(LINEAR_NAMES) * expected_state_bits)
 
     missing = deepcopy(checkpoint)
     missing["layers"].pop("0")
@@ -124,12 +175,8 @@ def test_resume_artifacts_reject_method_configuration_changes() -> None:
 
 
 def test_restore_logical_layer_copies_exact_deployable_weights() -> None:
-    modules = {
-        name: torch.nn.Linear(4, 2, bias=False) for name in LINEAR_NAMES
-    }
-    checkpoint_layer = {
-        name: _logical_state() for name in LINEAR_NAMES
-    }
+    modules = {name: torch.nn.Linear(4, 2, bias=False) for name in LINEAR_NAMES}
+    checkpoint_layer = {name: _logical_state() for name in LINEAR_NAMES}
 
     runner.restore_logical_layer_weights(
         modules,
@@ -213,22 +260,20 @@ def test_cached_stage_target_does_not_recompute_teacher(monkeypatch) -> None:
 def test_official_resume_launcher_reuses_checkpoint_with_low_memory_teacher() -> None:
     project_root = Path(__file__).resolve().parents[1]
     core = (
-        project_root
-        / "experiments/llama_qtip/run_llama3_8b_staged_tuning_local.sh"
+        project_root / "experiments/llama_qtip/run_llama3_8b_staged_tuning_local.sh"
     ).read_text(encoding="utf-8")
     resume = (
-        project_root
-        / "experiments/llama_qtip/"
+        project_root / "experiments/llama_qtip/"
         "run_llama3_8b_staged_jointgroup160_official_gsq_resume_local.sh"
     ).read_text(encoding="utf-8")
 
     assert 'RESUME="${RESUME:-0}"' in core
     assert 'STREAM_DENSE_TARGETS="${STREAM_DENSE_TARGETS:-0}"' in core
-    assert 'RESUME_ARGS+=(--resume)' in core
-    assert 'STREAM_DENSE_TARGET_ARGS+=(--stream-dense-targets)' in core
+    assert "RESUME_ARGS+=(--resume)" in core
+    assert "STREAM_DENSE_TARGET_ARGS+=(--stream-dense-targets)" in core
     assert '"${RESUME_ARGS[@]}"' in core
     assert '"${STREAM_DENSE_TARGET_ARGS[@]}"' in core
-    assert 'TEE_ARGS=(-a)' in core
+    assert "TEE_ARGS=(-a)" in core
     assert 'tee "${TEE_ARGS[@]}" "${RESULT_DIR}/quantization.log"' in core
     assert "export RESUME=1" in resume
     assert "export STREAM_DENSE_TARGETS=1" in resume
