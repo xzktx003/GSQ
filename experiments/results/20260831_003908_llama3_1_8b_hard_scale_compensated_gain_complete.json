@@ -1,0 +1,106 @@
+{
+  "timestamp": "2026-08-31T00:39:08+08:00",
+  "experiment": "llama3_1_8b_hard_scale_compensated_gain_complete",
+  "status": "hard_scale_compensated_gain_rejected",
+  "formal_run": "experiments/results/local_hard_scale_compensated_gain/20260830_203543_llama3_1_8b_hard_scale_compensated_gain_l28_31_gpu4",
+  "raw_summary_sha256": "45e05f24b98bb677b10d25af2e06585195e026012aac3e91908b1f08342bd2d2",
+  "model": "Meta-Llama-3.1-8B-Instruct",
+  "source": "matched task group-scale hard checkpoint",
+  "resource": {
+    "host": "local",
+    "physical_gpu": 4,
+    "gpu": "NVIDIA A100-SXM4-80GB",
+    "one_gpu_only": true,
+    "remote_10_30_0_14_used": false,
+    "elapsed_seconds": 13510.706284284592,
+    "elapsed_hours": 3.752973967856831,
+    "gpu_peak_memory_bytes": 27149745152,
+    "gpu_peak_memory_gib": 25.285161018371582
+  },
+  "method": {
+    "assignment_action": "fixed curvature-ranked top-128 hard bundle per Linear",
+    "scale_action": "closed-form incumbent-hard-weight weighted least-squares on touched row/input groups",
+    "hard_assignment_precedes_scale_compensation": true,
+    "scale_storage_dtype": "float16",
+    "trained_parameters": 0,
+    "logical_bitrate_changed": false
+  },
+  "data_contract": {
+    "layers": [28, 29, 30, 31],
+    "linears_per_layer": 7,
+    "task_train_examples": 2560,
+    "task_train_choices": 8193,
+    "task_train_tokens": 353058,
+    "task_cache_parity_max_abs_choice_score_error": 0.000011444091796875,
+    "task_cache_parity_argmax_matches": "32/32",
+    "text_train_sequences": 4096,
+    "text_sequence_length": 4096,
+    "text_train_tokens": 16777216,
+    "text_prefix_cache_bytes": 137438953472,
+    "text_cache_parity_checked": 8,
+    "text_cache_parity_max_abs_cross_entropy_error": 0,
+    "formal_test_data_used": false
+  },
+  "source_train": {
+    "task_balanced_combined_loss": 0.32978376645970114,
+    "task_macro_accuracy": 0.9890625,
+    "text_cross_entropy": 2.103553653592826
+  },
+  "paired_action_result": {
+    "candidates": 28,
+    "task_improving": 28,
+    "text_feasible": 0,
+    "accepted_bundles": 0,
+    "accepted_switches": 0,
+    "affected_groups_total": 2133,
+    "fp16_changed_groups_total": 2048,
+    "weighted_anchor_error_before_total": 1.5037370177127514,
+    "weighted_anchor_error_after_total": 1.4744483791840821,
+    "weighted_anchor_error_reduction_pct": 1.9477234505551067,
+    "maximum_relative_scale_change": 0.3142470717430115,
+    "minimum_text_regression": {
+      "coordinate": "31:mlp.down_proj",
+      "relative_percent": 0.007499921844988933,
+      "absolute_cross_entropy": 0.0001577648799866438,
+      "task_gain": 0.0007411005979974794
+    },
+    "maximum_text_regression": {
+      "coordinate": "29:self_attn.q_proj",
+      "relative_percent": 2.1609559666463385,
+      "absolute_cross_entropy": 0.04545686818892136,
+      "task_gain": 0.0003638070774556468
+    },
+    "largest_task_gain": {
+      "coordinate": "30:mlp.up_proj",
+      "gain": 0.005365779954769334,
+      "text_regression_percent": 0.1593725076889818
+    }
+  },
+  "v14_assignment_only_comparison": {
+    "comparable_candidates": 27,
+    "text_regression_reduced": 26,
+    "text_regression_increased": 1,
+    "mean_text_regression_change_percentage_points": -0.007266307770335388,
+    "best_reduction": {
+      "coordinate": "28:self_attn.k_proj",
+      "assignment_only_percent": 0.2528835647542582,
+      "compensated_percent": 0.215325523141785,
+      "change_percentage_points": -0.03755804161245987
+    },
+    "best_feasibility_margin": {
+      "coordinate": "31:mlp.down_proj",
+      "assignment_only_percent": 0.00785257697617503,
+      "compensated_percent": 0.007499921844988933
+    }
+  },
+  "held_out_gates": {
+    "task_validation_accessed": false,
+    "text_validation_accessed": false,
+    "task_audit_accessed": false,
+    "text_audit_accessed": false,
+    "checkpoint_written": false,
+    "ppl_run": false,
+    "lm_eval_run": false
+  },
+  "conclusion": "Analytic hard-first local scale repair reduces assignment-only text regression for 26 of 27 comparable actions and lowers the aggregate local weighted hard-weight error by 1.95%, yet none of 28 task-improving paired actions reaches the exact zero-text-regression feasible set. Local multiplicative magnitude repair is informative but insufficient; no deployable endpoint is produced."
+}
