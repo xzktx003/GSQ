@@ -1,0 +1,31 @@
+{
+  "timestamp": "2026-09-01T00:47:13+0800",
+  "experiment": "qwen3_4b_qtip_official_fp64_hessian_single_gpu_attempt",
+  "completed": false,
+  "status": "failed_pre_hessian_tokenizer_pool_stall",
+  "model": "Qwen3-4B",
+  "device": "local_physical_gpu1_a100_80gb",
+  "protocol": {
+    "dataset": "togethercomputer/RedPajama-Data-1T-Sample",
+    "hessian_devset_size": 8192,
+    "ctx_size": 4096,
+    "batch_size": 2,
+    "large_batch_size": 512,
+    "sample_processes": 32,
+    "hessian_accumulation_dtype": "float64"
+  },
+  "started_at": "2026-08-31T19:23:41+0800",
+  "elapsed_seconds_at_stop": 18606,
+  "artifacts_written": 0,
+  "checkpoint_written": false,
+  "last_diagnostic": {
+    "gpu_memory_used_mib": 4,
+    "gpu_utilization_percent": 0,
+    "parent_process_cpu_percent": 0.1,
+    "parent_process_state": "sleeping",
+    "tokenizer_workers": 32
+  },
+  "root_cause": "The upstream sample_rp1t_concat multiprocessing pool stopped returning after spawning 32 tokenizer workers; no deterministic token tensor or Hessian artifact was committed.",
+  "resolution": "Replace per-run multiprocessing sampling with one validated deterministic 8192x4096 plus 384x4096 RP1T token cache shared by all Qwen3 sizes. Accumulate the same X^T X statistic directly in its persisted FP32/TF32 precision for tractable single-GPU execution.",
+  "result_dir": "experiments/results/local_target_qtip/20260831_191500_qtip_2bit_formal_matrix"
+}

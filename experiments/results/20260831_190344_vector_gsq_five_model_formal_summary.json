@@ -1,0 +1,107 @@
+{
+  "timestamp": "2026-08-31T19:03:44+0800",
+  "experiment": "vector_gsq_five_model_formal_summary",
+  "completed": true,
+  "protocol": {
+    "method": "NoWag-d6 + Vector-GPTQ + Vector-GSQ",
+    "target_bits_per_weight": 2,
+    "vector_dim": 6,
+    "ppl_dataset": "wikitext2",
+    "ppl_split": "test",
+    "ppl_seqlen": 2048,
+    "lm_eval_num_fewshot": 0,
+    "lm_eval_tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "lambada_openai",
+      "piqa",
+      "winogrande"
+    ]
+  },
+  "models": {
+    "qwen3_4b": {
+      "quantized_layers": 36,
+      "quantized_linears": 252,
+      "logical_effective_bpp": 2.03768262987013,
+      "wikitext2_test_ppl": 22.679946899414062,
+      "lm_eval_macro_average": 0.5718490793237738,
+      "lm_eval_tasks": {
+        "arc_challenge": 0.42235494880546076,
+        "arc_easy": 0.6586700336700336,
+        "hellaswag": 0.5572595100577574,
+        "lambada_openai": 0.46322530564719583,
+        "piqa": 0.7100108813928183,
+        "winogrande": 0.6195737963693765
+      }
+    },
+    "qwen3_8b": {
+      "quantized_layers": 36,
+      "quantized_linears": 252,
+      "logical_effective_bpp": 2.0212720788043477,
+      "wikitext2_test_ppl": 13.844480514526367,
+      "lm_eval_macro_average": 0.6573088654949624,
+      "lm_eval_tasks": {
+        "arc_challenge": 0.5179180887372014,
+        "arc_easy": 0.781986531986532,
+        "hellaswag": 0.6341366261700856,
+        "lambada_openai": 0.5938288375703473,
+        "piqa": 0.7372143634385201,
+        "winogrande": 0.6787687450670876
+      }
+    },
+    "qwen3_14b": {
+      "quantized_layers": 40,
+      "quantized_linears": 280,
+      "logical_effective_bpp": 2.0144593253968255,
+      "wikitext2_test_ppl": 11.032148361206055,
+      "lm_eval_macro_average": 0.6962291070491524,
+      "lm_eval_tasks": {
+        "arc_challenge": 0.5366894197952219,
+        "arc_easy": 0.7941919191919192,
+        "hellaswag": 0.7022505476996614,
+        "lambada_openai": 0.651853289346012,
+        "piqa": 0.7725788900979326,
+        "winogrande": 0.7198105761641673
+      }
+    },
+    "qwen3_32b": {
+      "quantized_layers": 64,
+      "quantized_linears": 448,
+      "logical_effective_bpp": 2.011080309139785,
+      "wikitext2_test_ppl": 9.192216873168945,
+      "lm_eval_macro_average": 0.7445387368091811,
+      "lm_eval_tasks": {
+        "arc_challenge": 0.621160409556314,
+        "arc_easy": 0.8308080808080808,
+        "hellaswag": 0.770264887472615,
+        "lambada_openai": 0.7059965068891908,
+        "piqa": 0.7899891186071817,
+        "winogrande": 0.7490134175217048
+      }
+    },
+    "llama2_7b": {
+      "quantized_layers": 32,
+      "quantized_linears": 224,
+      "logical_effective_bpp": 2.020614070595855,
+      "wikitext2_test_ppl": 7.643916130065918,
+      "lm_eval_macro_average": 0.6264258498468571,
+      "lm_eval_tasks": {
+        "arc_challenge": 0.37457337883959047,
+        "arc_easy": 0.6388888888888888,
+        "hellaswag": 0.6498705437163912,
+        "lambada_openai": 0.6792159906850378,
+        "piqa": 0.7459194776931447,
+        "winogrande": 0.67008681925809
+      }
+    }
+  },
+  "sources": {
+    "qwen_accuracy_matrix": "experiments/results/local_target_matrix/20260831_150500_vector_gsq_missing_formal_eval",
+    "qwen3_4b_ppl": "experiments/results/remote_10_30_0_14/20260812_184000_qwen3_4b_d6_gptqtop128_gsqk8_s400_full36_gpu1_c7/20260812_184000_qwen3_4b_d6_gptqtop128_gsqk8_s400_full36_gpu1_c7_wikitext2_test_ppl.json",
+    "qwen3_8b_ppl": "experiments/results/remote_10_30_0_14/20260813_012700_qwen3_8b_d6_gptqtop128_gsqk8_s400_full36_gpu1_c7/20260813_012700_qwen3_8b_d6_gptqtop128_gsqk8_s400_full36_gpu1_c7_wikitext2_test_ppl.json",
+    "qwen3_14b_ppl": "experiments/results/remote_10_30_0_14/20260812_231729_full4096_checkpoint_ppl_gpu1/20260812_231729_qwen3_14b_full4096_wikitext2_test_ppl.json",
+    "qwen3_32b_ppl": "experiments/results/local_target_matrix/20260831_150500_vector_gsq_missing_formal_eval/qwen3_32b/wikitext2_test_ppl.json",
+    "llama2_7b": "experiments/results/20260820_070112_llama2_7b_llama3_8b_vector_gsq_formal_summary.json"
+  }
+}

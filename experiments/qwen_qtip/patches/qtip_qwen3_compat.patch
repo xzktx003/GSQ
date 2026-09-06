@@ -1,0 +1,92 @@
+diff --git a/lib/utils/matmul_had.py b/lib/utils/matmul_had.py
+index 2adff6f..e7b1ca0 100644
+--- a/lib/utils/matmul_had.py
++++ b/lib/utils/matmul_had.py
+@@ -1,0 +2 @@ import fast_hadamard_transform
++import math
+@@ -8,0 +10,17 @@ torch._dynamo.config.cache_size_limit = 256
++def _get_scaled_dct_factor(K):
++    """Return a deterministic real orthogonal factor with H H^T = K I.
++
++    QTIP's fast transform only requires the small dense factor to be scaled
++    orthogonal; it need not contain only +/-1 entries.  Published model widths
++    use the explicit Hadamard matrices below.  This DCT-II fallback extends the
++    same Kronecker transform to widths such as Qwen3's 19*512, 17*1024, and
++    25*1024 MLP dimensions, for which a real Hadamard matrix cannot generally
++    exist because the odd factor is not 1, 2, or a multiple of 4.
++    """
++    rows = torch.arange(K, dtype=torch.float64)[:, None]
++    cols = torch.arange(K, dtype=torch.float64)[None, :]
++    factor = math.sqrt(2.0) * torch.cos(math.pi * rows * (cols + 0.5) / K)
++    factor[0].fill_(1.0)
++    return factor.float()
++
++
+@@ -11,2 +29 @@ def get_hadK(n, transpose=False):
+-    if n % 172 == 0:  # llama-2-7b up
+-        assert (is_pow2(n // 172))
++    if n % 172 == 0 and is_pow2(n // 172):  # llama-2-7b up
+@@ -15,2 +32 @@ def get_hadK(n, transpose=False):
+-    elif n % 156 == 0:  # llama-1-30b 3x hidden
+-        assert (is_pow2(n // 156))
++    elif n % 156 == 0 and is_pow2(n // 156):  # llama-1-30b 3x hidden
+@@ -19,2 +35 @@ def get_hadK(n, transpose=False):
+-    elif n % 140 == 0:  # llama-1-30b intermediate
+-        assert (is_pow2(n // 140))
++    elif n % 140 == 0 and is_pow2(n // 140):  # llama-1-30b intermediate
+@@ -23,2 +38 @@ def get_hadK(n, transpose=False):
+-    elif n % 124 == 0:  # falcon 180b
+-        assert (is_pow2(n // 124))
++    elif n % 124 == 0 and is_pow2(n // 124):  # falcon 180b
+@@ -27,2 +41 @@ def get_hadK(n, transpose=False):
+-    elif n % 116 == 0:  # falcon 180b
+-        assert (is_pow2(n // 116))
++    elif n % 116 == 0 and is_pow2(n // 116):  # falcon 180b
+@@ -31,2 +44 @@ def get_hadK(n, transpose=False):
+-    elif n % 108 == 0:  # llama-1-13b intermediate
+-        assert (is_pow2(n // 108))
++    elif n % 108 == 0 and is_pow2(n // 108):  # llama-1-13b intermediate
+@@ -35,2 +47 @@ def get_hadK(n, transpose=False):
+-    elif n % 60 == 0:  # llama-1-13b 3x hidden
+-        assert (is_pow2(n // 60))
++    elif n % 60 == 0 and is_pow2(n // 60):  # llama-1-13b 3x hidden
+@@ -39,2 +50 @@ def get_hadK(n, transpose=False):
+-    elif n % 52 == 0:  # llama-1-13b 1x hidden
+-        assert (is_pow2(n // 52))
++    elif n % 52 == 0 and is_pow2(n // 52):  # llama-1-13b 1x hidden
+@@ -43,2 +53 @@ def get_hadK(n, transpose=False):
+-    elif n % 36 == 0:
+-        assert (is_pow2(n // 36))
++    elif n % 36 == 0 and is_pow2(n // 36):
+@@ -47,2 +56 @@ def get_hadK(n, transpose=False):
+-    elif n % 28 == 0:
+-        assert (is_pow2(n // 28))
++    elif n % 28 == 0 and is_pow2(n // 28):
+@@ -51,2 +59 @@ def get_hadK(n, transpose=False):
+-    elif n % 20 == 0:
+-        assert (is_pow2(n // 20))
++    elif n % 20 == 0 and is_pow2(n // 20):
+@@ -55,2 +62 @@ def get_hadK(n, transpose=False):
+-    elif n % 12 == 0:
+-        assert (is_pow2(n // 12))
++    elif n % 12 == 0 and is_pow2(n // 12):
+@@ -60,2 +66,10 @@ def get_hadK(n, transpose=False):
+-        assert (is_pow2(n))
+-        K = 1
++        K = n
++        while K % 2 == 0:
++            K //= 2
++        assert (is_pow2(n // K))
++        if K == 1:
++            hadK = None
++        else:
++            hadK = _get_scaled_dct_factor(K)
++            if transpose:
++                hadK = hadK.T
+diff --git a/quantize_llama/quantize_finetune_llama.py b/quantize_llama/quantize_finetune_llama.py
+index 6378feb..756d383 100644
+--- a/quantize_llama/quantize_finetune_llama.py
++++ b/quantize_llama/quantize_finetune_llama.py
+@@ -59 +59 @@ def check_exist(idx, args):
+-    suffix = ['q', 'k', 'v', 'o', 'up', 'down', 'layernorm']
++    suffix = ['q', 'k', 'v', 'o', 'up', 'gate', 'down', 'layernorm']

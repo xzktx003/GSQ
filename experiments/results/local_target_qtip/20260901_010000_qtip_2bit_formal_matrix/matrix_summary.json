@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-09-06T19:33:27+0800",
+  "experiment": "target_qtip_2bit_formal_matrix",
+  "qwen_variant": "official_layerwise_qtip_without_e2e_finetune",
+  "models": {
+    "llama2_7b": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/llama2_7b/eval/summary.json",
+    "qwen3_4b": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_4b/eval/summary.json",
+    "qwen3_8b": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_8b/eval/summary.json",
+    "qwen3_14b": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/eval/summary.json",
+    "qwen3_32b": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_32b/eval/summary.json"
+  },
+  "completed": true
+}

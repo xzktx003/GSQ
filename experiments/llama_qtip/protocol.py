@@ -41,6 +41,11 @@ def normalize_model_name(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", leaf).strip("_")
 
 
+def _model_identity(value: str) -> str:
+    """Compare the full model slug while ignoring separator placement."""
+    return normalize_model_name(value).replace("_", "")
+
+
 def validate_token_cache_identity(identity: object, model: str) -> None:
     """Reject calibration tokens produced by a different tokenizer/model."""
     if not isinstance(identity, str):
@@ -95,7 +100,12 @@ def _validate_protocol(
     vector_model = normalize_model_name(vector_ppl["arguments"]["model"])
     accuracy_model = normalize_model_name(vector_accuracy["arguments"]["model"])
     qtip_model = normalize_model_name(qtip["model"]["base_model"])
-    if len({vector_model, accuracy_model, qtip_model}) != 1:
+    model_identities = {
+        _model_identity(vector_ppl["arguments"]["model"]),
+        _model_identity(vector_accuracy["arguments"]["model"]),
+        _model_identity(qtip["model"]["base_model"]),
+    }
+    if len(model_identities) != 1:
         raise ValueError(
             "Base model mismatch: "
             f"Vector-PPL={vector_model}, Vector-accuracy={accuracy_model}, "

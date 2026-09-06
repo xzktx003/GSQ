@@ -1,0 +1,131 @@
+{
+  "timestamp": "2026-09-06T19:54:37+0800",
+  "experiment": "vector_gsq_vs_qtip_five_model_formal_summary",
+  "completed": true,
+  "protocol": {
+    "target_bits_per_weight": 2,
+    "ppl_dataset": "wikitext2",
+    "ppl_split": "test",
+    "ppl_seqlen": 2048,
+    "lm_eval_num_fewshot": 0,
+    "lm_eval_limit": null,
+    "lm_eval_tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "lambada_openai",
+      "piqa",
+      "winogrande"
+    ],
+    "max_bpp_gap": 0.1
+  },
+  "method_boundaries": {
+    "vector_gsq": "NoWag-d6 + Vector-GPTQ + Vector-GSQ, logical effective bpp",
+    "qtip_llama2": "official QTIP-2Bit checkpoint",
+    "qtip_qwen3": "official layerwise QTIP core adapted to dense Qwen3 without full-model e2e finetuning",
+    "qtip_qwen3_hessian_accumulation": "float32_tf32",
+    "qtip_qwen3_nominal_bpp": 2
+  },
+  "models": {
+    "llama2_7b": {
+      "vector_gsq_effective_bpp": 2.020614070595855,
+      "qtip_nominal_bpp": 2,
+      "rate_comparable": true,
+      "vector_gsq_ppl": 7.643916130065918,
+      "qtip_ppl": 6.286650493527355,
+      "vector_gsq_minus_qtip_ppl": 1.3572656365385631,
+      "vector_gsq_macro_average": 0.6264258498468571,
+      "qtip_macro_average": 0.6629891133334794,
+      "vector_gsq_minus_qtip_macro_average": -0.03656326348662231,
+      "vector_gsq_task_wins": 0,
+      "qtip_task_wins": 6,
+      "task_ties": 0,
+      "verdict": "qtip_better_on_both_quality_metrics"
+    },
+    "qwen3_4b": {
+      "vector_gsq_effective_bpp": 2.03768262987013,
+      "qtip_nominal_bpp": 2,
+      "rate_comparable": true,
+      "vector_gsq_ppl": 22.679946899414062,
+      "qtip_ppl": 15.782584935073626,
+      "vector_gsq_minus_qtip_ppl": 6.897361964340437,
+      "vector_gsq_macro_average": 0.5718490793237738,
+      "qtip_macro_average": 0.6029831088371548,
+      "vector_gsq_minus_qtip_macro_average": -0.031134029513380956,
+      "vector_gsq_task_wins": 0,
+      "qtip_task_wins": 6,
+      "task_ties": 0,
+      "verdict": "qtip_better_on_both_quality_metrics"
+    },
+    "qwen3_8b": {
+      "vector_gsq_effective_bpp": 2.0212720788043477,
+      "qtip_nominal_bpp": 2,
+      "rate_comparable": true,
+      "vector_gsq_ppl": 13.844480514526367,
+      "qtip_ppl": 11.61448472614355,
+      "vector_gsq_minus_qtip_ppl": 2.229995788382817,
+      "vector_gsq_macro_average": 0.6573088654949624,
+      "qtip_macro_average": 0.6679561325627504,
+      "vector_gsq_minus_qtip_macro_average": -0.010647267067787958,
+      "vector_gsq_task_wins": 3,
+      "qtip_task_wins": 3,
+      "task_ties": 0,
+      "verdict": "qtip_better_on_both_quality_metrics"
+    },
+    "qwen3_14b": {
+      "vector_gsq_effective_bpp": 2.0144593253968255,
+      "qtip_nominal_bpp": 2,
+      "rate_comparable": true,
+      "vector_gsq_ppl": 11.032148361206055,
+      "qtip_ppl": 9.839331841477586,
+      "vector_gsq_minus_qtip_ppl": 1.1928165197284688,
+      "vector_gsq_macro_average": 0.6962291070491524,
+      "qtip_macro_average": 0.714961991953497,
+      "vector_gsq_minus_qtip_macro_average": -0.01873288490434455,
+      "vector_gsq_task_wins": 1,
+      "qtip_task_wins": 5,
+      "task_ties": 0,
+      "verdict": "qtip_better_on_both_quality_metrics"
+    },
+    "qwen3_32b": {
+      "vector_gsq_effective_bpp": 2.011080309139785,
+      "qtip_nominal_bpp": 2,
+      "rate_comparable": true,
+      "vector_gsq_ppl": 9.192216873168945,
+      "qtip_ppl": 8.531283389976052,
+      "vector_gsq_minus_qtip_ppl": 0.6609334831928937,
+      "vector_gsq_macro_average": 0.7445387368091811,
+      "qtip_macro_average": 0.7420325262193161,
+      "vector_gsq_minus_qtip_macro_average": 0.002506210589864999,
+      "vector_gsq_task_wins": 4,
+      "qtip_task_wins": 2,
+      "task_ties": 0,
+      "verdict": "mixed_quality_result"
+    }
+  },
+  "aggregate": {
+    "model_count": 5,
+    "rate_comparable_models": 5,
+    "qtip_lower_ppl_models": 5,
+    "vector_gsq_lower_ppl_models": 0,
+    "qtip_higher_macro_models": 4,
+    "vector_gsq_higher_macro_models": 1,
+    "qtip_better_on_both_quality_metrics_models": 4,
+    "mixed_quality_result_models": 1,
+    "qtip_task_wins": 22,
+    "vector_gsq_task_wins": 8,
+    "task_ties": 0
+  },
+  "conclusion": "QTIP has lower WikiText2 PPL on all five models and higher Macro-6 on four models. Qwen3-32B is the only mixed endpoint: Vector-GSQ has 0.250621 percentage points higher Macro-6 and wins four of six tasks, while QTIP has 0.660933 lower PPL.",
+  "sources": {
+    "vector_gsq_summary": "experiments/results/20260831_190344_vector_gsq_five_model_formal_summary.json",
+    "qtip_matrix_summary": "experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/matrix_summary.json",
+    "per_model_comparisons": [
+      "experiments/results/20260901_014500_llama2_7b_vector_gsq_vs_qtip_matched_comparison.json",
+      "experiments/results/20260901_124000_qwen3_4b_vector_gsq_vs_qtip_matched_comparison.json",
+      "experiments/results/20260902_043133_qwen3_8b_vector_gsq_vs_qtip_matched_comparison.json",
+      "experiments/results/20260903_050548_qwen3_14b_vector_gsq_vs_qtip_matched_comparison.json",
+      "experiments/results/20260906_195437_qwen3_32b_vector_gsq_vs_qtip_matched_comparison.json"
+    ]
+  }
+}

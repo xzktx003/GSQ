@@ -1,0 +1,84 @@
+{
+  "timestamp": "2026-09-01T01:43:24+0800",
+  "experiment": "qtip_llama_matched_protocol_evaluation",
+  "arguments": {
+    "qtip_repo": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/../QTIP_official_20260828",
+    "hf_path": "/data01/home/xuzk/.cache/huggingface/hub/models--relaxml--Llama-2-7b-QTIP-2Bit/snapshots/392a351a81d19c2af0ab0da9203e641cd8e441f9",
+    "tokenizer_path": "/data01/home/xuzk/.cache/huggingface/hub/models--NousResearch--Llama-2-7b-hf/snapshots/8efe6c9b93655b934e27bd9981e3ec13e55aee9d",
+    "output_dir": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/llama2_7b/eval",
+    "effective_bpp": 2.0,
+    "ppl_seqlen": 2048,
+    "ppl_batch_size": 1,
+    "ppl_split": "test",
+    "tasks": "arc_challenge,arc_easy,hellaswag,lambada_openai,piqa,winogrande",
+    "batch_size": "1",
+    "max_batch_size": 16,
+    "limit": null,
+    "seed": 0,
+    "bootstrap_iters": 1000,
+    "max_mem_ratio": 0.65,
+    "manifest_model": true
+  },
+  "model": {
+    "qtip_hf_path": "/data01/home/xuzk/.cache/huggingface/hub/models--relaxml--Llama-2-7b-QTIP-2Bit/snapshots/392a351a81d19c2af0ab0da9203e641cd8e441f9",
+    "base_model": "meta-llama/Llama-2-7b-hf",
+    "tokenizer_path": "/data01/home/xuzk/.cache/huggingface/hub/models--NousResearch--Llama-2-7b-hf/snapshots/8efe6c9b93655b934e27bd9981e3ec13e55aee9d",
+    "family": "llama",
+    "class": "LlamaForCausalLM",
+    "source_repo": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/QTIP_official_20260828",
+    "runtime_compatibility": {
+      "mode": "manifest_only",
+      "fast_hadamard_transform": "pure_torch_fallback",
+      "fast_hadamard_transform_import_error": "ImportError: /data01/home/xuzk/anaconda3/envs/qtip/lib/python3.10/site-packages/fast_hadamard_transform_cuda.cpython-310-x86_64-linux-gnu.so: undefined symbol: _ZN3c104cuda9SetDeviceEi",
+      "qtip_kernels": "native_extension",
+      "trellis_layout": "native_cuda_kernel_packed",
+      "manifested_linear_count": 224
+    }
+  },
+  "ppl": {
+    "dataset": "wikitext2",
+    "split": "test",
+    "seqlen": 2048,
+    "sequence_count": 166,
+    "value": 6.286650493527355
+  },
+  "evaluation": {
+    "tasks": {
+      "arc_challenge": {
+        "metric": "acc_norm,none",
+        "value": 0.41638225255972694,
+        "stderr": 0.014405618279436174
+      },
+      "arc_easy": {
+        "metric": "acc_norm,none",
+        "value": 0.6961279461279462,
+        "stderr": 0.009437524848293738
+      },
+      "hellaswag": {
+        "metric": "acc_norm,none",
+        "value": 0.7175861382194781,
+        "stderr": 0.004492535748097594
+      },
+      "lambada_openai": {
+        "metric": "acc,none",
+        "value": 0.7098777411216767,
+        "stderr": 0.006322580641394928
+      },
+      "piqa": {
+        "metric": "acc_norm,none",
+        "value": 0.76550598476605,
+        "stderr": 0.009885203143240548
+      },
+      "winogrande": {
+        "metric": "acc,none",
+        "value": 0.6724546172059984,
+        "stderr": 0.013190169546797017
+      }
+    },
+    "macro_average": 0.6629891133334794
+  },
+  "raw_results": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/llama2_7b/eval/lm_eval_results.json",
+  "elapsed_seconds": 2816.7958376407623,
+  "gpu_peak_memory_bytes": 14669001216,
+  "completed": true
+}

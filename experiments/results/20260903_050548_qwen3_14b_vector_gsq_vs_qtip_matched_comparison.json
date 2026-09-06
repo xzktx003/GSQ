@@ -1,0 +1,80 @@
+{
+  "completed": true,
+  "protocol": {
+    "model": "qwen3_14b",
+    "ppl_dataset": "wikitext2",
+    "ppl_split": "test",
+    "ppl_seqlen": 2048,
+    "tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "lambada_openai",
+      "piqa",
+      "winogrande"
+    ]
+  },
+  "rate": {
+    "vector_gsq_effective_bpp": 2.0144593253968255,
+    "qtip_nominal_bpp": 2.0,
+    "absolute_bpp_gap": 0.014459325396825484,
+    "max_bpp_gap": 0.1,
+    "comparable": true
+  },
+  "ppl": {
+    "vector_gsq": 11.032148361206055,
+    "qtip": 9.839331841477586,
+    "vector_gsq_minus_qtip": 1.1928165197284688
+  },
+  "accuracy": {
+    "vector_gsq_macro_average": 0.6962291070491524,
+    "qtip_macro_average": 0.714961991953497,
+    "vector_gsq_minus_qtip": -0.01873288490434455,
+    "per_task": {
+      "arc_challenge": {
+        "vector_gsq": 0.5366894197952219,
+        "qtip": 0.5656996587030717,
+        "vector_gsq_minus_qtip": -0.029010238907849817
+      },
+      "arc_easy": {
+        "vector_gsq": 0.7941919191919192,
+        "qtip": 0.7870370370370371,
+        "vector_gsq_minus_qtip": 0.007154882154882136
+      },
+      "hellaswag": {
+        "vector_gsq": 0.7022505476996614,
+        "qtip": 0.7385978888667596,
+        "vector_gsq_minus_qtip": -0.036347341167098146
+      },
+      "lambada_openai": {
+        "vector_gsq": 0.651853289346012,
+        "qtip": 0.6896953231127498,
+        "vector_gsq_minus_qtip": -0.03784203376673778
+      },
+      "piqa": {
+        "vector_gsq": 0.7725788900979326,
+        "qtip": 0.7818280739934712,
+        "vector_gsq_minus_qtip": -0.009249183895538637
+      },
+      "winogrande": {
+        "vector_gsq": 0.7198105761641673,
+        "qtip": 0.7269139700078927,
+        "vector_gsq_minus_qtip": -0.007103393843725381
+      }
+    }
+  },
+  "verdict": "qtip_better_on_both_quality_metrics",
+  "timestamp": "2026-09-03T05:05:48+0800",
+  "qtip_variant": {
+    "pipeline": "official_layerwise_qtip_without_e2e_finetune",
+    "hessian_samples": 8192,
+    "finetune_samples": 384,
+    "context_length": 4096,
+    "hessian_accumulation": "float32_tf32",
+    "official_qtip_headline_checkpoint": false
+  },
+  "sources": {
+    "vector_summary": "experiments/results/20260831_190344_vector_gsq_five_model_formal_summary.json",
+    "qtip_summary": "experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/eval/summary.json"
+  }
+}

@@ -87,6 +87,12 @@ def test_infer_model_family_supports_llama_and_qwen3(config, expected):
     assert infer_model_family(config) == expected
 
 
+def test_qtip_evaluator_adds_native_kernel_checkout_to_import_path() -> None:
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "experiments/llama_qtip/evaluate_qtip_checkpoint.py").read_text()
+    assert 'qtip_repo / "qtip-kernels"' in source
+
+
 def test_infer_model_family_rejects_unsupported_architecture():
     config = SimpleNamespace(model_type="gpt_neox", architectures=["GPTNeoXForCausalLM"])
     with pytest.raises(ValueError, match="Unsupported model architecture"):
@@ -133,6 +139,18 @@ def test_comparison_summary_reports_direction_and_rate_gap():
     assert summary["ppl"]["vector_gsq_minus_qtip"] == pytest.approx(0.1)
     assert summary["accuracy"]["vector_gsq_minus_qtip"] == pytest.approx(-0.01)
     assert summary["verdict"] == "qtip_better_on_both_quality_metrics"
+
+
+def test_comparison_accepts_separator_only_llama2_aliases() -> None:
+    vector_ppl, vector_accuracy = _vector_results()
+    vector_ppl["arguments"]["model"] = "/models/llama2-7b-hf"
+    vector_accuracy["arguments"]["model"] = "/models/llama2-7b-hf"
+    qtip = _qtip_results()
+    qtip["model"]["base_model"] = "meta-llama/Llama-2-7b-hf"
+
+    summary = build_comparison_summary(vector_ppl, vector_accuracy, qtip)
+
+    assert summary["protocol"]["model"] == "llama2_7b_hf"
 
 
 def test_comparison_rejects_different_base_models():

@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-09-03T04:23:16+0800",
+  "experiment": "qtip_llama_matched_protocol_evaluation",
+  "arguments": {
+    "qtip_repo": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/../QTIP_official_20260828",
+    "hf_path": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/hf",
+    "tokenizer_path": "/data01/datasets/Qwen3-14B",
+    "output_dir": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/eval",
+    "effective_bpp": 2.0,
+    "ppl_seqlen": 2048,
+    "ppl_batch_size": 1,
+    "ppl_split": "test",
+    "tasks": "arc_challenge,arc_easy,hellaswag,lambada_openai,piqa,winogrande",
+    "batch_size": "1",
+    "max_batch_size": 16,
+    "limit": null,
+    "seed": 0,
+    "bootstrap_iters": 1000,
+    "max_mem_ratio": 0.65,
+    "manifest_model": true
+  },
+  "model": {
+    "qtip_hf_path": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/hf",
+    "base_model": "/data01/datasets/Qwen3-14B",
+    "tokenizer_path": "/data01/datasets/Qwen3-14B",
+    "family": "qwen3",
+    "class": "Qwen3QTIPForCausalLM",
+    "source_repo": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/QTIP_official_20260828",
+    "runtime_compatibility": {
+      "mode": "manifest_only",
+      "fast_hadamard_transform": "native_extension",
+      "qtip_kernels": "native_extension",
+      "trellis_layout": "native_cuda_kernel_packed",
+      "manifested_linear_count": 280
+    }
+  },
+  "ppl": {
+    "dataset": "wikitext2",
+    "split": "test",
+    "seqlen": 2048,
+    "sequence_count": 146,
+    "value": 9.839331841477586
+  },
+  "evaluation": {
+    "tasks": {
+      "arc_challenge": {
+        "metric": "acc_norm,none",
+        "value": 0.5656996587030717,
+        "stderr": 0.01448470304885736
+      },
+      "arc_easy": {
+        "metric": "acc_norm,none",
+        "value": 0.7870370370370371,
+        "stderr": 0.008400745314528831
+      },
+      "hellaswag": {
+        "metric": "acc_norm,none",
+        "value": 0.7385978888667596,
+        "stderr": 0.004385004998923382
+      },
+      "lambada_openai": {
+        "metric": "acc,none",
+        "value": 0.6896953231127498,
+        "stderr": 0.006445177376219965
+      },
+      "piqa": {
+        "metric": "acc_norm,none",
+        "value": 0.7818280739934712,
+        "stderr": 0.009636081958374383
+      },
+      "winogrande": {
+        "metric": "acc,none",
+        "value": 0.7269139700078927,
+        "stderr": 0.012522020105869456
+      }
+    },
+    "macro_average": 0.714961991953497
+  },
+  "raw_results": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/qwen3_14b/eval/lm_eval_results.json",
+  "elapsed_seconds": 4282.700243711472,
+  "gpu_peak_memory_bytes": 32742454272,
+  "completed": true
+}

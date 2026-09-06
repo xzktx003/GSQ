@@ -1,0 +1,73 @@
+{
+  "completed": true,
+  "protocol": {
+    "model": "llama2_7b_hf",
+    "ppl_dataset": "wikitext2",
+    "ppl_split": "test",
+    "ppl_seqlen": 2048,
+    "tasks": [
+      "arc_challenge",
+      "arc_easy",
+      "hellaswag",
+      "lambada_openai",
+      "piqa",
+      "winogrande"
+    ]
+  },
+  "rate": {
+    "vector_gsq_effective_bpp": 2.020614070595855,
+    "qtip_effective_bpp": 2.0,
+    "absolute_bpp_gap": 0.020614070595855072,
+    "max_bpp_gap": 0.1,
+    "comparable": true
+  },
+  "ppl": {
+    "vector_gsq": 7.643916130065918,
+    "qtip": 6.286650493527355,
+    "vector_gsq_minus_qtip": 1.3572656365385631
+  },
+  "accuracy": {
+    "vector_gsq_macro_average": 0.6264258498468571,
+    "qtip_macro_average": 0.6629891133334794,
+    "vector_gsq_minus_qtip": -0.03656326348662231,
+    "per_task": {
+      "arc_challenge": {
+        "vector_gsq": 0.37457337883959047,
+        "qtip": 0.41638225255972694,
+        "vector_gsq_minus_qtip": -0.041808873720136475
+      },
+      "arc_easy": {
+        "vector_gsq": 0.6388888888888888,
+        "qtip": 0.6961279461279462,
+        "vector_gsq_minus_qtip": -0.05723905723905731
+      },
+      "hellaswag": {
+        "vector_gsq": 0.6498705437163912,
+        "qtip": 0.7175861382194781,
+        "vector_gsq_minus_qtip": -0.06771559450308695
+      },
+      "lambada_openai": {
+        "vector_gsq": 0.6792159906850378,
+        "qtip": 0.7098777411216767,
+        "vector_gsq_minus_qtip": -0.03066175043663888
+      },
+      "piqa": {
+        "vector_gsq": 0.7459194776931447,
+        "qtip": 0.76550598476605,
+        "vector_gsq_minus_qtip": -0.019586507072905324
+      },
+      "winogrande": {
+        "vector_gsq": 0.67008681925809,
+        "qtip": 0.6724546172059984,
+        "vector_gsq_minus_qtip": -0.0023677979479084232
+      }
+    }
+  },
+  "verdict": "qtip_better_on_both_quality_metrics",
+  "timestamp": "2026-09-01T02:00:00+0800",
+  "sources": {
+    "vector_ppl": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/remote_10_30_0_14/20260820_llama_vector_gsq_formal/20260820_015319_llama2_7b_d6_gptqtop128_gsqk8_s400_full32_gpu1_c7/ppl.json",
+    "vector_lm_eval": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/remote_10_30_0_14/20260820_llama_vector_gsq_formal/20260820_015319_llama2_7b_d6_gptqtop128_gsqk8_s400_full32_gpu1_c7/lm_eval/summary.json",
+    "qtip_summary": "/data01/home/xuzk/workspace/ai_agent/paper_wrighting/papers/tmp_stom/code/GSQ_nowag_d1_20260716_015355/experiments/results/local_target_qtip/20260901_010000_qtip_2bit_formal_matrix/llama2_7b/eval/summary.json"
+  }
+}

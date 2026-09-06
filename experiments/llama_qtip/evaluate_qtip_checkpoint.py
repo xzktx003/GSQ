@@ -18,7 +18,7 @@ import torch
 from datasets import load_dataset
 from lm_eval import evaluator
 from lm_eval.models.huggingface import HFLM
-from transformers import AutoTokenizer
+from transformers import AutoConfig, AutoTokenizer
 
 from experiments.llama_qtip.protocol import DEFAULT_TASKS, infer_model_family
 from experiments.llama_qtip.qtip_manifest_compat import (
@@ -129,19 +129,40 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def import_qtip(qtip_repo: Path, *, manifest_model: bool):
+def import_qtip(
+    qtip_repo: Path,
+    *,
+    manifest_model: bool,
+    model_family: str,
+):
     """Import QTIP only after validating the explicitly selected checkout."""
     qtip_repo = qtip_repo.resolve()
     required = qtip_repo / "lib/utils/unsafe_import.py"
     if not required.is_file():
         raise FileNotFoundError(f"Not a QTIP checkout: missing {required}")
-    if str(qtip_repo) not in sys.path:
-        sys.path.insert(0, str(qtip_repo))
+    for import_root in (qtip_repo, qtip_repo / "qtip-kernels"):
+        if str(import_root) not in sys.path:
+            sys.path.insert(0, str(import_root))
     compatibility = (
         install_qtip_manifest_fallbacks() if manifest_model else {"mode": "native"}
     )
     from lib.linear import QuantizedLinear  # type: ignore[import-not-found]
-    from lib.utils.unsafe_import import model_from_hf_path  # type: ignore[import-not-found]
+    if model_family == "llama":
+        from lib.utils.unsafe_import import (  # type: ignore[import-not-found]
+            model_from_hf_path,
+        )
+    elif model_family == "qwen3":
+        from experiments.qwen_qtip.qtip_runtime import load_qwen3_qtip_model
+
+        def model_from_hf_path(path, max_mem_ratio=0.7, device_map=None):
+            del max_mem_ratio
+            return load_qwen3_qtip_model(
+                path,
+                qtip_repo=qtip_repo,
+                device_map=device_map,
+            )
+    else:
+        raise ValueError(f"Unsupported QTIP model family: {model_family}")
 
     return model_from_hf_path, QuantizedLinear, compatibility
 
@@ -214,9 +235,12 @@ def main() -> None:
         random.seed(args.seed)
         np.random.seed(args.seed)
         torch.manual_seed(args.seed)
+        checkpoint_config = AutoConfig.from_pretrained(args.hf_path)
+        checkpoint_family = infer_model_family(checkpoint_config)
         model_from_hf_path, quantized_linear_cls, runtime_compatibility = import_qtip(
             Path(args.qtip_repo),
             manifest_model=args.manifest_model,
+            model_family=checkpoint_family,
         )
         model, base_model = model_from_hf_path(
             args.hf_path,
@@ -225,8 +249,11 @@ def main() -> None:
         )
         model.eval()
         model_family = infer_model_family(model.config)
-        if model_family != "llama":
-            raise ValueError(f"QTIP comparison expects LLaMA, got {model_family}")
+        if model_family != checkpoint_family:
+            raise ValueError(
+                "QTIP loader changed model family: "
+                f"checkpoint={checkpoint_family}, loaded={model_family}"
+            )
         if args.manifest_model:
             if runtime_compatibility["qtip_kernels"] != "native_extension":
                 raise RuntimeError(
